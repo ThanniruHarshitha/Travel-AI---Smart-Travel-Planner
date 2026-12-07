@@ -47,8 +47,12 @@ const Login = () => {
         <div className="auth-card">
           <div className="auth-header">
             <div className="logo-container">
-              <Compass size={28} color="#06b6d4" />
+              <Compass size={28} color="#FF6B00" />
               <span>TravelAI</span>
+              <span className="logo-accent-dots" title="Bharat Edition">
+                <span className="logo-dot saffron"></span>
+                <span className="logo-dot emerald"></span>
+              </span>
             </div>
             <h2 className="auth-title">Welcome Back</h2>
             <p className="auth-subtitle">Sign in to resume your smart travel planning</p>

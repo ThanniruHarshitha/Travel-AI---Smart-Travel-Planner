@@ -47,6 +47,11 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       const data = await registerUserAPI({ name, email, password, confirmPassword });
+      if (data.token) {
+        localStorage.setItem('token', data.token);
+        setToken(data.token);
+        setUser(data.user);
+      }
       return data;
     } catch (error) {
       throw error;

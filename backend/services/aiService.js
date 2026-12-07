@@ -1,0 +1,1301 @@
+const { GoogleGenAI } = require('@google/genai');
+const Groq = require('groq-sdk');
+const { validateAndOptimizeBudget } = require('./budgetService');
+const { normalizeDestination, getActivityCoordinates } = require('../utils/geoUtils');
+const { getDestinationWeather } = require('./weatherService');
+const { generatePackingChecklist } = require('./packingService');
+
+// Default Groq AI model (free-tier compatible high-parameter model)
+const DEFAULT_AI_MODEL = 'openai/gpt-oss-120b';
+
+/**
+ * Retrieves configured Groq model or falls back to default
+ */
+function getGroqModel() {
+  return (process.env.AI_MODEL && process.env.AI_MODEL.trim()) || DEFAULT_AI_MODEL;
+}
+
+/**
+ * Sanitizes and logs AI provider errors without leaking API keys or secrets
+ */
+function logAIError(provider, model, error) {
+  const status = error?.status || error?.statusCode || 'N/A';
+  let message = error?.message || 'Unknown error';
+  // Strip any API keys, tokens, or bearer secrets from log messages
+  message = message.replace(/gsk_[a-zA-Z0-9_-]+/g, '[REDACTED_API_KEY]');
+  if (process.env.GROQ_API_KEY) {
+    message = message.split(process.env.GROQ_API_KEY).join('[REDACTED_GROQ_KEY]');
+  }
+  if (process.env.GEMINI_API_KEY) {
+    message = message.split(process.env.GEMINI_API_KEY).join('[REDACTED_GEMINI_KEY]');
+  }
+  console.error(`[${provider} AI Error] Model: ${model} | HTTP Status: ${status} | Error: ${message}`);
+}
+
+/**
+ * Safely parses JSON strings, stripping code fences and extracting JSON objects
+ */
+function safeParseJSON(content) {
+  if (!content || typeof content !== 'string') {
+    throw new Error('No content provided for JSON parsing');
+  }
+
+  let cleaned = content.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch (e1) {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        return JSON.parse(match[0]);
+      } catch (e2) {
+        throw new Error(`JSON extraction failed: ${e2.message}`);
+      }
+    }
+    throw new Error(`Invalid JSON in AI response: ${e1.message}`);
+  }
+}
+
+/**
+ * Reusable Groq Chat Completions Helper
+ * Executes structured JSON generation with explicit retry management,
+ * model-level logging, truncation detection (finish_reason === 'length'),
+ * and strict error handling.
+ */
+async function callGroqChat({ messages, temperature = 0.35, maxTokens = 3200, preferredModel = null }) {
+  const apiKey = process.env.GROQ_API_KEY ? process.env.GROQ_API_KEY.trim() : null;
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured in environment variables');
+  }
+
+  const groq = new Groq({ apiKey });
+  const primaryModel = preferredModel || getGroqModel();
+  // Secondary fallback model for retry on truncation or TPM exhaustion
+  const fallbackModel = (primaryModel === 'openai/gpt-oss-120b') ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
+
+  const attempts = [
+    { model: primaryModel, maxTokens: maxTokens },
+    { model: fallbackModel, maxTokens: Math.min(maxTokens, 3500) }
+  ];
+
+  let lastError = null;
+
+  for (let attemptIdx = 0; attemptIdx < attempts.length; attemptIdx++) {
+    const attemptNum = attemptIdx + 1;
+    const currentAttempt = attempts[attemptIdx];
+    const currentModel = currentAttempt.model;
+    const currentMaxTokens = currentAttempt.maxTokens;
+
+    console.log(`[Groq AI] Attempt ${attemptNum}/${attempts.length} using model '${currentModel}' (max_tokens: ${currentMaxTokens})...`);
+
+    let completion = null;
+    try {
+      completion = await groq.chat.completions.create({
+        model: currentModel,
+        messages,
+        temperature,
+        max_tokens: currentMaxTokens,
+        response_format: { type: 'json_object' }
+      });
+    } catch (err) {
+      const errMsg = (err.message || '').toLowerCase();
+      const status = err.status || err.statusCode || 'N/A';
+      console.warn(`[Groq AI] Model '${currentModel}' attempt ${attemptNum} failed (HTTP ${status}: ${err.message})`);
+
+      // If unauthorized / invalid key, fail fast to engage procedural fallback immediately
+      if (err.status === 401) {
+        throw err;
+      }
+
+      const isJsonValidateFailed = errMsg.includes('json_validate_failed') || (err.error?.error?.code === 'json_validate_failed');
+      if (isJsonValidateFailed) {
+        console.warn(`[Groq AI] Model '${currentModel}' attempt ${attemptNum} hit json_validate_failed (server-side truncation). Retrying with next attempt model...`);
+        lastError = err;
+        continue;
+      }
+
+      const isFormatUnsupported = err.status === 400 && (
+        errMsg.includes('response_format') ||
+        errMsg.includes('json_object') ||
+        errMsg.includes('schema')
+      );
+      if (isFormatUnsupported) {
+        console.warn(`[Groq AI] Model '${currentModel}' does not support json_object mode. Retrying with text completion...`);
+        try {
+          completion = await groq.chat.completions.create({
+            model: currentModel,
+            messages,
+            temperature,
+            max_tokens: currentMaxTokens
+          });
+        } catch (textErr) {
+          lastError = textErr;
+          continue;
+        }
+      } else {
+        lastError = err;
+        continue;
+      }
+    }
+
+    const finishReason = completion?.choices?.[0]?.finish_reason || 'unknown';
+    const isTruncated = finishReason === 'length';
+
+    console.log(`[Groq AI] Model: '${currentModel}' | Attempt: ${attemptNum} | Finish reason: '${finishReason}' | Truncated: ${isTruncated}`);
+
+    if (isTruncated) {
+      console.warn(`[Groq AI] Output truncated due to token length limit (finish_reason=length) on '${currentModel}'. Rejecting incomplete JSON response.`);
+      lastError = new Error(`Response truncated on model '${currentModel}' (finish_reason=length)`);
+      continue; // Retry with next model attempt
+    }
+
+    const rawContent = completion?.choices?.[0]?.message?.content;
+    if (!rawContent || typeof rawContent !== 'string' || rawContent.trim() === '') {
+      console.warn(`[Groq AI] Empty response content from model '${currentModel}'.`);
+      lastError = new Error(`Empty response content from model '${currentModel}'`);
+      continue;
+    }
+
+    try {
+      const parsed = safeParseJSON(rawContent);
+      console.log(`[Groq AI] JSON parse status: success (model: '${currentModel}').`);
+      return {
+        parsed,
+        rawContent,
+        model: completion?.model || currentModel,
+        finishReason,
+        isTruncated: false,
+        usage: completion?.usage
+      };
+    } catch (parseErr) {
+      console.warn(`[Groq AI] JSON parse status: failed (${parseErr.message}) on model '${currentModel}'.`);
+      lastError = parseErr;
+      continue;
+    }
+  }
+
+  throw lastError || new Error('All Groq AI attempts failed or were truncated.');
+}
+
+// Destination knowledge database for intelligent offline synthesis
+const destinationKnowledge = {
+  goa: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'North Goa Coastal Vibe, Fort Aguada & Sunset Shacks',
+      'Old Goa Latin Quarter (Fontainhas) & Heritage Cathedrals',
+      'South Goa Serenity, Palolem Beach & Butterfly Cove',
+      'Dudhsagar Waterfall Trek & Spice Plantation Trail',
+      'Water Sports at Calangute & Nightlife at Anjuna'
+    ],
+    attractions: [
+      { name: 'Fort Aguada & Sinquerim Lighthouse', location: 'Candolim', cost: { budget: 'Free', moderate: '₹50', luxury: '₹300' }, tip: 'Visit before 10 AM to avoid the noon sun and capture panoramic sea views.' },
+      { name: 'Fontainhas Latin Quarter Walking Tour', location: 'Panaji', cost: { budget: 'Free', moderate: '₹400', luxury: '₹1,500' }, tip: 'Admire Portuguese architecture, colorful heritage villas, and traditional bakeries.' },
+      { name: 'Palolem Beach & Silent Noise Headphone Party', location: 'Canacona', cost: { budget: 'Free', moderate: '₹800', luxury: '₹2,500' }, tip: 'Rent a kayak early morning to spot playful dolphins in the quiet bay.' },
+      { name: 'Dudhsagar Falls & Bhagwan Mahavir Sanctuary', location: 'Mollem', cost: { budget: '₹500', moderate: '₹1,200', luxury: '₹3,500' }, tip: 'Hire authorized 4x4 jeeps at Kulem; best experienced in post-monsoon lushness.' },
+      { name: 'Basilica of Bom Jesus & Se Cathedral', location: 'Old Goa', cost: { budget: 'Free', moderate: '₹100', luxury: '₹500' }, tip: 'Modest dress covering shoulders and knees is strictly requested.' },
+      { name: 'Anjuna Flea Market & Sunset Beach Shack', location: 'Anjuna', cost: { budget: '₹200', moderate: '₹1,000', luxury: '₹3,000' }, tip: 'Try Goan Prawn Balchão or authentic Fish Thali with Kokum curry.' }
+    ]
+  },
+  manali: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Arrival in Old Manali, Cedar Forest Walk & Hadimba Temple',
+      'Solang Valley Snow Adventure, Paragliding & Atal Tunnel',
+      'Jogini Waterfalls Hike & Vashisht Hot Sulphur Springs',
+      'Naggar Castle Heritage, Art Gallery & Trout Tasting',
+      'Rohtang Pass Snow Vista & Beas River Promenade'
+    ],
+    attractions: [
+      { name: 'Hadimba Devi Temple & Dhungri Van Vihar', location: 'Old Manali', cost: { budget: 'Free', moderate: '₹50', luxury: '₹250' }, tip: 'Built in 1553 amid towering deodars; visit early morning for tranquil prayers.' },
+      { name: 'Solang Valley & Atal Tunnel Excursion', location: 'Solang', cost: { budget: '₹500', moderate: '₹2,500', luxury: '₹6,000' }, tip: 'Book certified guides for paragliding or zorbing; carry windproof thermal layers.' },
+      { name: 'Jogini Waterfalls & Vashisht Village Walk', location: 'Vashisht', cost: { budget: 'Free', moderate: '₹300', luxury: '₹1,000' }, tip: 'Trek from Vashisht temple through apple orchards; dip in ancient thermal baths.' },
+      { name: 'Naggar Castle & Roerich Heritage Estate', location: 'Naggar', cost: { budget: '₹50', moderate: '₹250', luxury: '₹1,200' }, tip: 'Taste authentic Himachali Siddu with ghee and fresh Tirthan trout fish.' },
+      { name: 'Old Manali Bohemian Cafes & Mall Road', location: 'Old Manali', cost: { budget: '₹250', moderate: '₹800', luxury: '₹2,200' }, tip: 'Explore live acoustic music spots and pick up pure Kullu wool shawls.' }
+    ]
+  },
+  kerala: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Fort Kochi Colonial Heritage, Art Cafes & Chinese Nets',
+      'Munnar Misty Tea Hills, Mattupetty & Eravikulam',
+      'Alleppey Backwaters Houseboat Cruise & Village Canals',
+      'Periyar Spice Plantations, Elephant Junction & Thekkady',
+      'Varkala Clifftop Sunset & Ayurvedic Rejuvenation'
+    ],
+    attractions: [
+      { name: 'Fort Kochi Chinese Fishing Nets & Jew Town', location: 'Kochi', cost: { budget: 'Free', moderate: '₹200', luxury: '₹1,200' }, tip: 'Watch local fishermen operate ancient cantilever nets during sunset.' },
+      { name: 'Alleppey Traditional Kettuvallam Houseboat', location: 'Alappuzha', cost: { budget: '₹1,200 (Shikara)', moderate: '₹5,500', luxury: '₹16,000' }, tip: 'Savor traditional Karimeen Pollichathu (pearl spot fish) cooked in banana leaves.' },
+      { name: 'Munnar Tea Estate Walk & Kolukkumalai View', location: 'Munnar', cost: { budget: '₹150', moderate: '₹600', luxury: '₹2,500' }, tip: 'Catch sunrise above clouds; pick up fresh cardamom and unrefined tea leaves.' },
+      { name: 'Kathakali & Kalaripayattu Cultural Evening', location: 'Kochi / Thekkady', cost: { budget: '₹400', moderate: '₹800', luxury: '₹2,000' }, tip: 'Arrive 30 minutes early to witness the intricate facial makeup process.' },
+      { name: 'Authentic Kerala Ayurvedic Abhyanga Massage', location: 'Varkala / Kumarakom', cost: { budget: '₹1,000', moderate: '₹2,500', luxury: '₹6,500' }, tip: 'Choose certified practitioners; avoid heavy meals right before treatment.' }
+    ]
+  },
+  jaipur: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Pink City Grandeur: Amber Fort, Sheesh Mahal & Jal Mahal',
+      'City Palace, Jantar Mantar Astronomical Observatory & Hawa Mahal',
+      'Nahargarh Fort Panoramic Sunset & Stepwell Photography',
+      'Johari Bazaar Artisan Jewelry, Blue Pottery & Block Print Trail',
+      'Chokhi Dhani Rajasthani Cultural Village & Royal Feast'
+    ],
+    attractions: [
+      { name: 'Amber Palace & Mirror Palace (Sheesh Mahal)', location: 'Amer', cost: { budget: '₹100', moderate: '₹500', luxury: '₹2,000' }, tip: 'Arrive by 8:30 AM before tourist buses; take jeep up the cobblestone ramp.' },
+      { name: 'Hawa Mahal (Palace of Winds) & Wind View Cafe', location: 'Badi Chaupar', cost: { budget: '₹50', moderate: '₹200', luxury: '₹600' }, tip: 'Best photographed in the morning glow from the rooftop cafes opposite.' },
+      { name: 'Nahargarh Fort & Padao Sunset Point', location: 'Aravalli Hills', cost: { budget: '₹50', moderate: '₹350', luxury: '₹1,500' }, tip: 'Offers uninterrupted golden-hour views overlooking the entire illuminated city.' },
+      { name: 'Chokhi Dhani Village Experience & Rajasthani Thali', location: 'Tonk Road', cost: { budget: '₹900', moderate: '₹1,400', luxury: '₹3,000' }, tip: 'Indulge in authentic Dal Baati Churma, Gatte ki Sabzi, and folk puppet shows.' },
+      { name: 'Bapu Bazaar & Johari Bazaar Shopping Stroll', location: 'Old City', cost: { budget: 'Free', moderate: '₹800', luxury: '₹3,500' }, tip: 'Polite bargaining is customary for jaipuri quilts, mojris, and bandhani sarees.' }
+    ]
+  },
+  ladakh: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Leh Acclimatization, Shanti Stupa & Leh Palace Stroll',
+      'High Pass Adventure: Khardung La to Nubra Valley Sand Dunes',
+      'Double-Humped Bactrian Camel Ride & Diskit Monastery',
+      'Pangong Tso Blue Lake Wonder & Chang La Pass',
+      'Thiksey & Hemis Monastery Morning Chants & Hall of Fame'
+    ],
+    attractions: [
+      { name: 'Pangong Tso Lake & 3-Idiots Point', location: 'Spangmik', cost: { budget: '₹400', moderate: '₹2,000', luxury: '₹5,500' }, tip: 'Inner Line Permit is mandatory; watch colors shift from turquoise to indigo.' },
+      { name: 'Nubra Valley Hunder Sand Dunes & Bactrian Camels', location: 'Hunder', cost: { budget: '₹300', moderate: '₹1,000', luxury: '₹2,800' }, tip: 'Enjoy sunset over cold desert dunes surrounded by snow-dusted mountains.' },
+      { name: 'Thiksey Monastery Sunrise Chants', location: 'Thiksey', cost: { budget: '₹50', moderate: '₹200', luxury: '₹800' }, tip: 'Resembles Lhasa’s Potala Palace; witness peaceful monk prayers at 6:30 AM.' },
+      { name: 'Shanti Stupa Panoramic Sunset', location: 'Chanspa, Leh', cost: { budget: 'Free', moderate: '₹100', luxury: '₹500' }, tip: 'Climb 500 steps or take a cab; dress warmly as wind picks up after sunset.' },
+      { name: 'Leh Main Bazaar Momos, Thukpa & Apricot Jam', location: 'Leh', cost: { budget: '₹200', moderate: '₹600', luxury: '₹1,800' }, tip: 'Savor steaming hot mutton/cheese momos, butter tea, and organic sea-buckthorn juice.' }
+    ]
+  },
+  varanasi: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Dawn Boat Ride on River Ganga & Subah-e-Banaras at Assi Ghat',
+      'Kashi Vishwanath Corridor & Historic Gallis (Alleys)',
+      'Magnificent Evening Ganga Aarti at Dashashwamedh Ghat',
+      'Sarnath Buddhist Heritage & Dhamek Stupa',
+      'Banarasi Handloom Weaving Trail & Iconic Food Walk'
+    ],
+    attractions: [
+      { name: 'Dashashwamedh Ghat Grand Evening Maha Aarti', location: 'Dashashwamedh', cost: { budget: 'Free', moderate: '₹400 (Boat View)', luxury: '₹1,500' }, tip: 'Reserve a rowing boat at 5:30 PM to view the choreographed brass aarti from water.' },
+      { name: 'Subah-e-Banaras Dawn Boat Ride', location: 'Assi Ghat to Manikarnika', cost: { budget: '₹200', moderate: '₹600', luxury: '₹2,000' }, tip: 'Experience holy morning ablutions, yoga, and rising sun over eastern shores.' },
+      { name: 'Shri Kashi Vishwanath Jyotirlinga Temple', location: 'Vishwanath Gali', cost: { budget: 'Free', moderate: '₹300 (Sugam Darshan)', luxury: '₹1,000' }, tip: 'Mobile phones and electronics must be deposited in security lockers outside.' },
+      { name: 'Sarnath Deer Park & Dhamek Stupa', location: 'Sarnath', cost: { budget: '₹25', moderate: '₹150', luxury: '₹800' }, tip: 'Where Lord Buddha gave his first sermon; admire the Ashoka Pillar capital.' },
+      { name: 'Kachori Gali Breakfast & Blue Lassi House', location: 'Old City Gallis', cost: { budget: '₹120', moderate: '₹350', luxury: '₹1,000' }, tip: 'Feast on crisp poori-kachori with jalebi, followed by rich Malaiyo in winter.' }
+    ]
+  },
+  udaipur: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Lake Pichola Boat Cruise & Jag Mandir Island Palace',
+      'City Palace Royal Chambers & Crystal Gallery Exploration',
+      'Bagore Ki Haveli Dharohar Folk Dance at Sunset',
+      'Monsoon Palace (Sajjangarh) Panoramic Mountain Views',
+      'Saheliyon Ki Bari Fountains & Mewari Heritage Dining'
+    ],
+    attractions: [
+      { name: 'City Palace Complex & Zenana Mahal', location: 'Old City', cost: { budget: '₹300', moderate: '₹700', luxury: '₹2,500' }, tip: 'Marvel at colorful mirror mosaics and grand courtyards overlooking Lake Pichola.' },
+      { name: 'Lake Pichola Sunset Boat Ride to Jag Mandir', location: 'Rameshwar Ghat', cost: { budget: '₹450', moderate: '₹900', luxury: '₹3,500' }, tip: 'Sunset slot is mesmerizing as palaces light up golden across the ripples.' },
+      { name: 'Bagore Ki Haveli Cultural Folk Performance', location: 'Gangaur Ghat', cost: { budget: '₹100', moderate: '₹250', luxury: '₹600' }, tip: 'Show starts at 7 PM; reach by 6:15 PM for prime front-cushion seating.' },
+      { name: 'Monsoon Palace (Sajjangarh)', location: 'Bansdara Peak', cost: { budget: '₹150', moderate: '₹500', luxury: '₹1,500' }, tip: 'Perched high in Aravalli range; breathtaking spot for sunset photography.' },
+      { name: 'Ambrai Ghat Candlelight Mewari Dinner', location: 'Amet Haveli', cost: { budget: '₹400', moderate: '₹1,500', luxury: '₹4,500' }, tip: 'Book table right on the water edge facing illuminated Lake Palace.' }
+    ]
+  },
+  tokyo: {
+    country: 'Japan',
+    currency: 'USD',
+    currencySymbol: '$',
+    themes: ['Modern Metropolis & Shibuya Energy', 'Ancient Heritage in Asakusa', 'Pop Culture & Electronics in Akihabara', 'Nature & Serenity at Meiji Shrine', 'Culinary Wonders & Tsukiji Market'],
+    attractions: [
+      { name: 'Senso-ji Temple & Nakamise-dori', location: 'Asakusa', cost: { budget: 'Free', moderate: '$10', luxury: '$25' }, tip: 'Visit at dawn or twilight to avoid crowds and see the lanterns glow.' },
+      { name: 'Shibuya Crossing & Hachiko Statue', location: 'Shibuya', cost: { budget: 'Free', moderate: 'Free', luxury: '$35 (Sky Deck VIP)' }, tip: 'Get a view from Shibuya Sky for panoramic cityscapes.' },
+      { name: 'Meiji Jingu & Yoyogi Park', location: 'Harajuku', cost: { budget: 'Free', moderate: '$5', luxury: '$20' }, tip: 'Walk under the massive torii gate made from 1,500-year-old cypress.' },
+      { name: 'TeamLab Planets Immersive Art', location: 'Toyosu', cost: { budget: '$25', moderate: '$32', luxury: '$60' }, tip: 'Book timed tickets well in advance; you will walk barefoot in water.' },
+      { name: 'Tsukiji Outer Food Market', location: 'Chuo City', cost: { budget: '$15', moderate: '$30', luxury: '$80' }, tip: 'Try fresh tamagoyaki, wagyu skewers, and fresh sashimi bowls.' }
+    ]
+  },
+  paris: {
+    country: 'France',
+    currency: 'EUR',
+    currencySymbol: '€',
+    themes: ['Romantic Seine & Iconic Monuments', 'Art Masterpieces at the Louvre', 'Bohemian Charm of Montmartre', 'Royal Grandeur & Haussmann Boulevards', 'Latin Quarter & Historic Cafes'],
+    attractions: [
+      { name: 'Eiffel Tower & Champ de Mars', location: '7th Arrondissement', cost: { budget: '$20', moderate: '$35', luxury: '$120' }, tip: 'Book summit access online or picnic on the lawns during the evening sparkle.' },
+      { name: 'Louvre Museum & Glass Pyramid', location: '1st Arrondissement', cost: { budget: '$18', moderate: '$25', luxury: '$90' }, tip: 'Enter via the Carrousel du Louvre underground entrance to skip long lines.' },
+      { name: 'Montmartre & Sacré-Cœur Basilica', location: '18th Arrondissement', cost: { budget: 'Free', moderate: '$15', luxury: '$50' }, tip: 'Explore the quiet cobblestone side streets behind Place du Tertre.' },
+      { name: 'Seine River Sunset Cruise', location: 'Pont Neuf', cost: { budget: '$15', moderate: '$25', luxury: '$140' }, tip: 'Choose a twilight departure as Notre Dame and bridges light up.' }
+    ]
+  }
+};
+
+/**
+ * Resolves consistent Strict and Enhanced budget tiers from user budget preference.
+ * - budget   -> strict: budget,   enhanced: moderate
+ * - moderate -> strict: moderate, enhanced: luxury
+ * - luxury   -> strict: luxury,   enhanced: luxury (with premium activity choices)
+ */
+function resolvePlanTiers(userBudget = 'moderate') {
+  const normalized = String(userBudget || 'moderate').trim().toLowerCase();
+  if (normalized === 'budget') {
+    return { strictTier: 'budget', enhancedTier: 'moderate' };
+  }
+  if (normalized === 'luxury') {
+    return { strictTier: 'luxury', enhancedTier: 'luxury' };
+  }
+  return { strictTier: 'moderate', enhancedTier: 'luxury' };
+}
+
+/**
+ * Normalizes optional maxBudget into a positive number or null.
+ */
+function parseOptionalMaxBudget(maxBudget) {
+  if (maxBudget === null || maxBudget === undefined || maxBudget === '') return null;
+  const num = parseFloat(maxBudget);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+/**
+ * Procedural Fallback Engine
+ */
+function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', destData, themePool, genericActivities, targetBudget = null, isEnhanced = false }) {
+  const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const geoCenter = normalizeDestination(destination);
+  const interestTags = interests.length > 0 ? interests : ['Culture', 'Food', 'Sightseeing'];
+  const effectiveTier = ['budget', 'moderate', 'luxury'].includes(tier) ? tier : 'moderate';
+  const isPremiumLuxury = isEnhanced && effectiveTier === 'luxury';
+
+  const itinerary = [];
+
+  for (let i = 1; i <= daysCount; i++) {
+    const dayTheme = destData?.themes[(i - 1) % destData.themes.length] || themePool[(i - 1) % themePool.length];
+    const dayActivities = [];
+
+    ['Morning', 'Afternoon', 'Evening'].forEach((slot, slotIdx) => {
+      let actTitle, actDesc, actLoc, actCost, actTips;
+
+      if (destData && destData.attractions.length >= i * 3) {
+        const attraction = destData.attractions[((i - 1) * 3 + slotIdx) % destData.attractions.length];
+        if (isPremiumLuxury) {
+          actTitle = `${slot} VIP Private: ${attraction.name}`;
+          actDesc = `Private concierge-led VIP access to ${attraction.name} in ${attraction.location}. Curated for ${interestTags.join(', ')} with chauffeur transfers.`;
+          actLoc = attraction.location;
+          actCost = attraction.cost.luxury || (currency === 'USD' ? '$90' : '₹2,500');
+          actTips = `${attraction.tip} (Includes private guide & skip-the-line privileges.)`;
+        } else {
+          actTitle = isEnhanced ? `${slot} Upgraded: ${attraction.name}` : `${slot}: ${attraction.name}`;
+          actDesc = `Experience ${attraction.name} situated in ${attraction.location}. Customized for ${interestTags.join(', ')}.`;
+          actLoc = attraction.location;
+          actCost = attraction.cost[effectiveTier] || attraction.cost.moderate || (currency === 'USD' ? '$20' : '₹500');
+          actTips = attraction.tip;
+        }
+      } else {
+        const gen = genericActivities[slotIdx];
+        actTitle = isPremiumLuxury
+          ? `${slot} VIP Private: ${gen.title(destination)}`
+          : isEnhanced
+          ? `${slot} Upgraded: ${gen.title(destination)}`
+          : `${slot}: ${gen.title(destination)}`;
+        actDesc = isPremiumLuxury
+          ? `Private guided VIP experience: ${gen.desc(destination)}`
+          : gen.desc(destination);
+        actLoc = gen.loc(destination);
+        actCost = typeof gen.costForTier === 'function'
+          ? gen.costForTier(effectiveTier, isEnhanced)
+          : gen.cost;
+        actTips = isPremiumLuxury
+          ? `${gen.tips} Priority VIP booking & private chauffeur drop-off.`
+          : gen.tips;
+      }
+
+      // Attach coordinates for interactive map
+      const coords = getActivityCoordinates(geoCenter, i, slot);
+
+      dayActivities.push({
+        time: slot,
+        title: actTitle,
+        description: actDesc,
+        location: actLoc,
+        estimatedCost: actCost,
+        tips: actTips,
+        coordinates: coords
+      });
+    });
+
+    itinerary.push({
+      day: i,
+      title: dayTheme,
+      theme: dayTheme,
+      activities: dayActivities
+    });
+  }
+
+  const rawPlan = {
+    planType: isEnhanced ? 'enhanced' : 'strict',
+    destination: geoCenter.normalized,
+    duration: daysCount,
+    budget: effectiveTier,
+    travelers,
+    travelerCount: count,
+    interests: interestTags,
+    itinerary
+  };
+
+  // Run independent mathematical budget validation & optimization
+  const validatedCost = validateAndOptimizeBudget({
+    plan: rawPlan,
+    tier: effectiveTier,
+    maxBudget: isEnhanced ? null : targetBudget,
+    travelerCount: count,
+    duration: daysCount,
+    currency
+  });
+
+  const summary = isPremiumLuxury
+    ? `An ultra-premium VIP ${daysCount}-day luxury journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s), pairing 5-star stays and chauffeur transit with private concierge experiences.`
+    : isEnhanced
+    ? `An upgraded, ${effectiveTier}-tier ${daysCount}-day journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s). Unlocks elevated stays, private transfers, and curated regional culinary experiences.`
+    : `A carefully curated ${daysCount}-day ${effectiveTier} journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s) tailored to your selected travel tier.`;
+
+  rawPlan.summary = summary;
+  rawPlan.estimatedCost = validatedCost;
+
+  return rawPlan;
+}
+
+/**
+ * Procedural Dual Synthesis
+ */
+function synthesizeItinerary(params) {
+  const { destination, duration = 3, budget = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', maxBudget = null } = params;
+  const normDest = destination.trim().toLowerCase();
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
+  const geoCenter = normalizeDestination(destination);
+  const { strictTier, enhancedTier } = resolvePlanTiers(budget);
+
+  let destKey = Object.keys(destinationKnowledge).find(k => normDest.includes(k));
+  let destData = destKey ? destinationKnowledge[destKey] : null;
+
+  const isUSD = currency === 'USD';
+  const currCode = isUSD ? 'USD' : 'INR';
+  const currSym = isUSD ? '$' : '₹';
+
+  const themePool = [
+    `Arrival & Heritage Exploration`,
+    `Cultural Landmarks & Scenic Vistas`,
+    `Local Gastronomy & Hidden Alleys`,
+    `Nature Walks, Lakes & Serenity`,
+    `Vibrant Artisan Bazaars & Shopping`,
+    `Adventure Trails & Panoramic Views`,
+    `Golden Hour Sunsets & Farewell Dinner`
+  ];
+
+  const genericActivities = [
+    {
+      time: 'Morning',
+      title: (city) => `Iconic Discovery at ${city}'s Central Landmark`,
+      desc: (city) => `Begin your adventure exploring signature architectural and cultural monuments that define ${city}. Beat midday heat and take in early morning prayers or quiet walks.`,
+      loc: (city) => `Central Heritage Quarter, ${city}`,
+      costForTier: (t, isEnh) => isUSD
+        ? (t === 'budget' ? 'Free' : t === 'luxury' ? (isEnh ? '$45' : '$30') : '$12')
+        : (t === 'budget' ? 'Free' : t === 'luxury' ? (isEnh ? '₹1,500' : '₹900') : '₹300'),
+      tips: 'Dress modestly when visiting heritage or religious monuments; keep shoulders covered.'
+    },
+    {
+      time: 'Afternoon',
+      title: (city) => `Regional Culinary Trail & Artisan Market`,
+      desc: (city) => `Sample authentic regional delicacies and connect with local artisan vendors. Try popular local thalis and street food spots.`,
+      loc: (city) => `Main Bazaar Promenade`,
+      costForTier: (t, isEnh) => isUSD
+        ? (t === 'budget' ? '$15' : t === 'luxury' ? (isEnh ? '$85' : '$65') : '$25')
+        : (t === 'budget' ? '₹350' : t === 'luxury' ? (isEnh ? '₹2,200' : '₹1,500') : '₹600'),
+      tips: 'UPI payments and cash are widely accepted. Bargain respectfully at bazaar stalls.'
+    },
+    {
+      time: 'Evening',
+      title: (city) => `Golden Hour Vista & Relaxing Twilight Dinner`,
+      desc: (city) => `Unwind as dusk falls over scenic waterfronts or illuminated monuments. Enjoy a curated regional dinner with friends or family.`,
+      loc: (city) => `Scenic Waterfront / Promenade`,
+      costForTier: (t, isEnh) => isUSD
+        ? (t === 'budget' ? '$20' : t === 'luxury' ? (isEnh ? '$140' : '$110') : '$40')
+        : (t === 'budget' ? '₹500' : t === 'luxury' ? (isEnh ? '₹4,000' : '₹3,200') : '₹1,100'),
+      tips: 'Book dinner tables slightly in advance, especially during festive weekends.'
+    }
+  ];
+
+  // 1. Strict Plan
+  const strictPlan = synthesizePlanForTier({
+    destination,
+    duration,
+    tier: strictTier,
+    travelers,
+    travelerCount: count,
+    interests,
+    currency: currCode,
+    destData,
+    themePool,
+    genericActivities,
+    targetBudget: parsedMaxBudget,
+    isEnhanced: false
+  });
+
+  // 2. Enhanced Plan (optional upgraded tier; not constrained by user's strict ceiling)
+  const enhancedPlan = synthesizePlanForTier({
+    destination,
+    duration,
+    tier: enhancedTier,
+    travelers,
+    travelerCount: count,
+    interests,
+    currency: currCode,
+    destData,
+    themePool,
+    genericActivities,
+    targetBudget: null,
+    isEnhanced: true
+  });
+
+  const totalExtra = Math.max(enhancedPlan.estimatedCost.max - strictPlan.estimatedCost.max, 0);
+  const extraPerPerson = Math.round(totalExtra / count);
+  const extraOverUserBudget = parsedMaxBudget ? Math.max(enhancedPlan.estimatedCost.max - parsedMaxBudget, 0) : null;
+  const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
+
+  return {
+    destination: geoCenter.normalized,
+    country: geoCenter.country,
+    coordinates: { lat: geoCenter.lat, lng: geoCenter.lng },
+    duration: strictPlan.duration,
+    budget: strictPlan.budget,
+    travelers,
+    travelerCount: count,
+    interests: strictPlan.interests,
+    currency: currCode,
+    currencySymbol: currSym,
+    maxBudget: parsedMaxBudget,
+    generationSource: 'procedural-fallback',
+    groundingUsed: false,
+    sources: [],
+    strictPlan,
+    enhancedPlan,
+    upgradeDetails: {
+      totalExtra,
+      extraPerPerson,
+      extraOverUserBudget,
+      indicativeTarget,
+      perks: enhancedTier === 'luxury'
+        ? [
+            '5-star luxury resort / heritage palace accommodation',
+            'Dedicated private AC chauffeur vehicle for all excursions',
+            'Fine dining chef tastings & VIP skip-the-line private tours',
+            'Curated sunset experiences & priority concierge access'
+          ]
+        : [
+            'Dedicated private AC cab transfers for all daily excursions',
+            'Upgraded 3-4 star boutique resort / heritage room stay',
+            'Exclusive chef-curated dinner & regional specialty tastings',
+            'Premium skip-the-line activity entries & guided experience'
+          ]
+    },
+    summary: strictPlan.summary,
+    estimatedCost: strictPlan.estimatedCost,
+    itinerary: strictPlan.itinerary
+  };
+}
+
+/**
+ * Primary AI Trip Generation Function
+ * Priority 1: Groq High-Speed LLM Generation (Dual Strict & Enhanced Plans)
+ * Priority 2: Built-in Procedural Fallback Engine
+ */
+async function generateTripPlan(params) {
+  const {
+    destination,
+    duration = params.duration || params.days || 3,
+    budget = 'moderate',
+    travelers = 'solo',
+    travelerCount = 1,
+    interests = [],
+    currency = 'INR',
+    maxBudget = null
+  } = params;
+
+  const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const geo = normalizeDestination(destination);
+  const isUSD = currency === 'USD';
+  const currCode = isUSD ? 'USD' : 'INR';
+  const currSym = isUSD ? '$' : '₹';
+  const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
+  const { strictTier, enhancedTier } = resolvePlanTiers(budget);
+
+  // Fetch weather and smart packing checklist in parallel
+  const [weatherSnapshot, packingChecklist] = await Promise.all([
+    getDestinationWeather(geo.normalized),
+    Promise.resolve(generatePackingChecklist({
+      destination: geo.normalized,
+      duration: daysCount,
+      travelers,
+      interests
+    }))
+  ]);
+
+  const ctx = {
+    geo,
+    duration: daysCount,
+    budget: strictTier,
+    strictTier,
+    enhancedTier,
+    travelers,
+    count,
+    interests: Array.isArray(interests) ? interests : [interests],
+    currCode,
+    currSym,
+    parsedMaxBudget,
+    weatherSnapshot,
+    packingChecklist
+  };
+
+  const tierDescriptions = {
+    budget: 'budget (affordable stays like hostels/homestays, authentic street food/dhabas, public transit/shared autos)',
+    moderate: 'moderate (3-4 star boutique hotels/havelis, regional cafes/bistros, private app cabs/scooters)',
+    luxury: 'luxury (5-star resorts/heritage palaces, fine dining, private AC chauffeur vehicle)'
+  };
+
+  // Check if Groq API Key is available
+  if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim() !== '') {
+    try {
+      const model = getGroqModel();
+      console.log(`[AI Service] Generating dual-tier trip plan for ${geo.normalized} with Groq (${model})...`);
+
+      // STAGE 1: Generate Strict / Primary Plan
+      console.log(`[Groq AI] Initiating Stage 1/2: Synthesizing ${strictTier} Plan for ${geo.normalized} (${daysCount} days)...`);
+      const strictPrompt = `You are an elite travel curator. Synthesize a ${strictTier}-tier travel plan for:
+- Destination: ${geo.normalized} (${geo.country})
+- Duration: ${daysCount} days
+- Budget Tier: ${tierDescriptions[strictTier]}
+- Travelers: ${travelers} (${count} traveler(s))
+- Interests: ${ctx.interests.join(', ')}
+- Target Currency: ${currCode} (symbol: ${currSym})
+${parsedMaxBudget ? `- Target Maximum Budget Ceiling: ${currSym}${parsedMaxBudget} TOTAL` : ''}
+
+Strict Requirements:
+1. Provide EXACTLY ${daysCount} day objects in "itinerary" array (Day 1 through Day ${daysCount}).
+2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Heritage Old Town Walk"). Do NOT include "Day 1:" prefix.
+3. Each day MUST have EXACTLY 3 distinct activities: "Morning", "Afternoon", and "Evening".
+4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
+5. All activities must be geographically logical for ${geo.normalized}.
+6. Output raw JSON only matching this schema:
+{
+  "summary": "2 sentence overview",
+  "itinerary": [
+    {
+      "day": 1,
+      "title": "Concise Highlight",
+      "theme": "Day Theme",
+      "activities": [
+        {
+          "time": "Morning",
+          "title": "Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '10' : '250'}",
+          "tips": "Practical tip"
+        },
+        {
+          "time": "Afternoon",
+          "title": "Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '15' : '400'}",
+          "tips": "Practical tip"
+        },
+        {
+          "time": "Evening",
+          "title": "Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '12' : '300'}",
+          "tips": "Practical tip"
+        }
+      ]
+    }
+  ]
+}`;
+
+      const strictResponse = await callGroqChat({
+        messages: [
+          { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
+          { role: 'user', content: strictPrompt }
+        ],
+        temperature: 0.3,
+        maxTokens: 3200
+      });
+
+      if (!strictResponse.parsed?.itinerary || !Array.isArray(strictResponse.parsed.itinerary) || strictResponse.parsed.itinerary.length !== daysCount) {
+        throw new Error(`Stage 1 strictPlan generated ${strictResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+      }
+      console.log(`[Groq AI] Stage 1/2 complete. Strict plan generated successfully (${strictResponse.parsed.itinerary.length} days).`);
+
+      // STAGE 2: Generate Enhanced Upgraded Plan
+      const isDoubleLuxury = strictTier === 'luxury' && enhancedTier === 'luxury';
+      const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
+      console.log(`[Groq AI] Initiating Stage 2/2: Synthesizing Enhanced (${enhancedTier}) Plan for ${geo.normalized} (${daysCount} days)...`);
+      const enhancedPrompt = `You are an elite travel curator. Synthesize an upgraded, enhanced travel plan for:
+- Destination: ${geo.normalized} (${geo.country})
+- Duration: ${daysCount} days
+- Budget Tier: ${isDoubleLuxury ? 'ultra-luxury VIP (5-star luxury palaces/resorts, private chauffeur, chef tasting menus, exclusive VIP private tours and concierge access)' : tierDescriptions[enhancedTier]}
+- Travelers: ${travelers} (${count} traveler(s))
+- Interests: ${ctx.interests.join(', ')}
+- Target Currency: ${currCode} (symbol: ${currSym})
+${indicativeTarget ? `- Indicative Upgrade Budget Reference (soft target, not a strict cap): ~${currSym}${indicativeTarget}` : ''}
+
+Strict Requirements:
+1. Provide EXACTLY ${daysCount} day objects in "itinerary" array (Day 1 through Day ${daysCount}).
+2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Private Sunrise Sail & Heritage Walk"). Do NOT include "Day 1:" prefix.
+3. Each day MUST have EXACTLY 3 distinct upgraded activities: "Morning", "Afternoon", and "Evening".${isDoubleLuxury ? ' Choose genuinely premium VIP/private experiences that elevate the standard luxury plan.' : ''}
+4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
+5. All activities must be geographically logical for ${geo.normalized}.
+6. Output raw JSON only matching this schema:
+{
+  "summary": "2 sentence upgraded overview",
+  "itinerary": [
+    {
+      "day": 1,
+      "title": "Upgraded Highlight",
+      "theme": "Day Theme",
+      "activities": [
+        {
+          "time": "Morning",
+          "title": "VIP Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '35' : '900'}",
+          "tips": "Practical tip"
+        },
+        {
+          "time": "Afternoon",
+          "title": "VIP Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '50' : '1500'}",
+          "tips": "Practical tip"
+        },
+        {
+          "time": "Evening",
+          "title": "VIP Landmark Name",
+          "description": "Concise engaging description",
+          "location": "Specific location or area",
+          "estimatedCost": "${currSym}${isUSD ? '45' : '1200'}",
+          "tips": "Practical tip"
+        }
+      ]
+    }
+  ],
+  "upgradePerks": [
+    "Dedicated private AC cab transfers for all daily excursions",
+    "Upgraded boutique resort / heritage room stay",
+    "Exclusive chef-curated dinner & regional specialty tastings",
+    "Premium skip-the-line activity entries & guided experience"
+  ]
+}`;
+
+      const enhancedResponse = await callGroqChat({
+        messages: [
+          { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
+          { role: 'user', content: enhancedPrompt }
+        ],
+        temperature: 0.3,
+        maxTokens: 3200
+      });
+
+      if (!enhancedResponse.parsed?.itinerary || !Array.isArray(enhancedResponse.parsed.itinerary) || enhancedResponse.parsed.itinerary.length !== daysCount) {
+        throw new Error(`Stage 2 enhancedPlan generated ${enhancedResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+      }
+      console.log(`[Groq AI] Stage 2/2 complete. Enhanced plan generated successfully (${enhancedResponse.parsed.itinerary.length} days).`);
+
+      // Combine stages into canonical dual-plan payload
+      const combinedPlan = {
+        destination: geo.normalized,
+        country: geo.country,
+        currency: currCode,
+        currencySymbol: currSym,
+        duration: daysCount,
+        budget: strictTier,
+        travelers,
+        travelerCount: count,
+        interests: ctx.interests,
+        maxBudget: parsedMaxBudget,
+        strictPlan: {
+          planType: 'strict',
+          destination: geo.normalized,
+          duration: daysCount,
+          budget: strictTier,
+          travelers,
+          travelerCount: count,
+          interests: ctx.interests,
+          summary: strictResponse.parsed.summary || `A curated ${strictTier} exploration of ${geo.normalized}.`,
+          itinerary: strictResponse.parsed.itinerary
+        },
+        enhancedPlan: {
+          planType: 'enhanced',
+          destination: geo.normalized,
+          duration: daysCount,
+          budget: enhancedTier,
+          travelers,
+          travelerCount: count,
+          interests: ctx.interests,
+          summary: enhancedResponse.parsed.summary || `An upgraded ${enhancedTier} experience of ${geo.normalized}.`,
+          itinerary: enhancedResponse.parsed.itinerary
+        },
+        upgradeDetails: {
+          perks: Array.isArray(enhancedResponse.parsed.upgradePerks) && enhancedResponse.parsed.upgradePerks.length > 0
+            ? enhancedResponse.parsed.upgradePerks
+            : [
+                'Dedicated private AC cab transfers for all daily excursions',
+                'Upgraded boutique resort / heritage room stay',
+                'Exclusive chef-curated dinner & regional specialty tastings',
+                'Premium skip-the-line activity entries & guided experience'
+              ]
+        }
+      };
+
+      const parsedPlan = parseAndValidateAIResponse(combinedPlan, ctx);
+      if (parsedPlan) {
+        console.log(`[AI Service] Successfully synthesized ${daysCount}-day itinerary for ${geo.normalized} via Groq.`);
+        console.log(`[AI Service] Final generation source: groq-standard`);
+        return parsedPlan;
+      }
+    } catch (err) {
+      logAIError('Groq', getGroqModel(), err);
+      console.warn(`[Groq AI] Schema validation: failed or AI pipeline error (${err.message}).`);
+      console.warn('[AI Service] Engaging procedural fallback engine...');
+    }
+  } else {
+    console.warn('[AI Service] GROQ_API_KEY is not configured in environment. Using procedural fallback engine.');
+  }
+
+  // Fallback: Built-in Procedural Dual Synthesis Engine
+  console.log(`[AI Service] Using Procedural Synthesis Fallback Engine for ${destination}`);
+  const proceduralResult = synthesizeItinerary(params);
+  proceduralResult.weatherSnapshot = weatherSnapshot;
+  proceduralResult.packingChecklist = packingChecklist;
+  proceduralResult.generationSource = 'procedural-fallback';
+  proceduralResult.groundingUsed = false;
+  proceduralResult.sources = [];
+  console.log(`[AI Service] Final generation source: procedural-fallback`);
+  return proceduralResult;
+}
+
+/**
+ * Provider-neutral response validator & budget optimizer
+ * Validates itinerary structure, checks day counts, attaches coordinates,
+ * and runs independent mathematical budget validation.
+ */
+function parseAndValidateAIResponse(responseOrParsed, ctx) {
+  let parsed;
+
+  if (typeof responseOrParsed === 'string') {
+    parsed = safeParseJSON(responseOrParsed);
+  } else if (responseOrParsed && typeof responseOrParsed === 'object') {
+    // If response object has .text property (legacy SDK object)
+    if (responseOrParsed.text && typeof responseOrParsed.text === 'string') {
+      parsed = safeParseJSON(responseOrParsed.text);
+    } else {
+      parsed = responseOrParsed;
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('AI response is missing required strictPlan or enhancedPlan object');
+  }
+
+  // Handle root wrappers (e.g. { tripPlan: { strictPlan, ... } } or { plan: { ... } })
+  if (!parsed.strictPlan && !parsed.strict_plan) {
+    for (const wrapperKey of ['tripPlan', 'travelPlan', 'plan', 'trip', 'data', 'itineraryPlan']) {
+      if (parsed[wrapperKey] && typeof parsed[wrapperKey] === 'object' && (parsed[wrapperKey].strictPlan || parsed[wrapperKey].strict_plan)) {
+        parsed = parsed[wrapperKey];
+        break;
+      }
+    }
+  }
+
+  // Support snake_case keys if model produced snake_case
+  if (!parsed.strictPlan && parsed.strict_plan) {
+    parsed.strictPlan = parsed.strict_plan;
+  }
+  if (!parsed.enhancedPlan && parsed.enhanced_plan) {
+    parsed.enhancedPlan = parsed.enhanced_plan;
+  }
+
+  if (!parsed.strictPlan || !parsed.enhancedPlan) {
+    throw new Error('AI response is missing required strictPlan or enhancedPlan object');
+  }
+
+  // If plans were returned directly as day arrays, wrap into an object with itinerary property
+  if (Array.isArray(parsed.strictPlan)) {
+    parsed.strictPlan = { itinerary: parsed.strictPlan };
+  }
+  if (Array.isArray(parsed.enhancedPlan)) {
+    parsed.enhancedPlan = { itinerary: parsed.enhancedPlan };
+  }
+
+  // Normalize alternative itinerary keys (e.g. days or schedule)
+  ['strictPlan', 'enhancedPlan'].forEach((planKey) => {
+    if (parsed[planKey] && !parsed[planKey].itinerary) {
+      parsed[planKey].itinerary = parsed[planKey].days || parsed[planKey].schedule || parsed[planKey].dailyItinerary || null;
+    }
+  });
+
+  if (!Array.isArray(parsed.strictPlan.itinerary) || !Array.isArray(parsed.enhancedPlan.itinerary)) {
+    throw new Error('AI response itinerary must be an array for both strict and enhanced plans');
+  }
+
+  // Validate that the requested number of days was generated
+  if (parsed.strictPlan.itinerary.length !== ctx.duration) {
+    throw new Error(`AI generated ${parsed.strictPlan.itinerary.length} days in strictPlan, but requested ${ctx.duration} days`);
+  }
+  if (parsed.enhancedPlan.itinerary.length !== ctx.duration) {
+    throw new Error(`AI generated ${parsed.enhancedPlan.itinerary.length} days in enhancedPlan, but requested ${ctx.duration} days`);
+  }
+
+  // Validate activities structure, clean titles, and attach geocoding coordinates
+  ['strictPlan', 'enhancedPlan'].forEach((planKey) => {
+    parsed[planKey].itinerary = parsed[planKey].itinerary.map((d, dayIdx) => {
+      const cleanDayTitle = d.title
+        ? d.title.replace(/^Day\s*\d+\s*:\s*/i, '').trim()
+        : (d.theme || `Day ${dayIdx + 1}`);
+
+      if (!Array.isArray(d.activities) || d.activities.length === 0) {
+        throw new Error(`Day ${dayIdx + 1} of ${planKey} has no activities`);
+      }
+
+      const activities = d.activities.map((act) => {
+        if (!act.title || !act.time || !act.description) {
+          throw new Error(`Activity in Day ${dayIdx + 1} of ${planKey} is missing required title, time, or description`);
+        }
+
+        const coords = getActivityCoordinates(ctx.geo, dayIdx + 1, act.time);
+
+        return {
+          time: act.time,
+          title: act.title,
+          description: act.description,
+          location: act.location || ctx.geo.normalized,
+          estimatedCost: act.estimatedCost || 'Free',
+          tips: act.tips || '',
+          coordinates: coords
+        };
+      });
+
+      return {
+        day: dayIdx + 1,
+        title: cleanDayTitle,
+        theme: d.theme || cleanDayTitle,
+        activities
+      };
+    });
+  });
+
+  console.log('[Groq AI] Schema validation: passed (both strictPlan and enhancedPlan verified).');
+
+  const { strictTier, enhancedTier } = resolvePlanTiers(ctx.budget);
+  const parsedMaxBudget = parseOptionalMaxBudget(
+    ctx.parsedMaxBudget !== undefined ? ctx.parsedMaxBudget : parsed.maxBudget
+  );
+
+  parsed.strictPlan.planType = 'strict';
+  parsed.strictPlan.destination = ctx.geo.normalized;
+  parsed.strictPlan.duration = ctx.duration;
+  parsed.strictPlan.budget = strictTier;
+  parsed.strictPlan.travelers = ctx.travelers;
+  parsed.strictPlan.travelerCount = ctx.count;
+
+  parsed.enhancedPlan.planType = 'enhanced';
+  parsed.enhancedPlan.destination = ctx.geo.normalized;
+  parsed.enhancedPlan.duration = ctx.duration;
+  parsed.enhancedPlan.budget = enhancedTier;
+  parsed.enhancedPlan.travelers = ctx.travelers;
+  parsed.enhancedPlan.travelerCount = ctx.count;
+
+  // Execute independent budget validation on Strict Plan using user's actual maxBudget
+  const validatedStrictCost = validateAndOptimizeBudget({
+    plan: parsed.strictPlan,
+    tier: strictTier,
+    maxBudget: parsedMaxBudget,
+    travelerCount: ctx.count,
+    duration: ctx.duration,
+    currency: ctx.currCode
+  });
+  parsed.strictPlan.estimatedCost = validatedStrictCost;
+
+  // Execute independent budget validation on Enhanced Plan as an optional upgraded experience (no hard ceiling)
+  const validatedEnhancedCost = validateAndOptimizeBudget({
+    plan: parsed.enhancedPlan,
+    tier: enhancedTier,
+    maxBudget: null,
+    travelerCount: ctx.count,
+    duration: ctx.duration,
+    currency: ctx.currCode
+  });
+  parsed.enhancedPlan.estimatedCost = validatedEnhancedCost;
+
+  const totalExtra = Math.max(validatedEnhancedCost.max - validatedStrictCost.max, 0);
+  const extraPerPerson = Math.round(totalExtra / ctx.count);
+  const extraOverUserBudget = parsedMaxBudget ? Math.max(validatedEnhancedCost.max - parsedMaxBudget, 0) : null;
+  const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
+
+  parsed.upgradeDetails = {
+    totalExtra,
+    extraPerPerson,
+    extraOverUserBudget,
+    indicativeTarget,
+    perks: parsed.upgradeDetails?.perks || (enhancedTier === 'luxury'
+      ? [
+          '5-star luxury resort / heritage palace accommodation',
+          'Dedicated private AC chauffeur vehicle for all excursions',
+          'Fine dining chef tastings & VIP skip-the-line private tours',
+          'Curated sunset experiences & priority concierge access'
+        ]
+      : [
+          'Dedicated private AC cab transfers for all daily excursions',
+          'Upgraded 3-4 star boutique resort / heritage room stay',
+          'Exclusive chef-curated dinner & regional specialty tastings',
+          'Premium skip-the-line activity entries & guided experience'
+        ])
+  };
+
+  parsed.destination = ctx.geo.normalized;
+  parsed.country = ctx.geo.country;
+  parsed.coordinates = { lat: ctx.geo.lat, lng: ctx.geo.lng };
+  parsed.duration = ctx.duration;
+  parsed.budget = strictTier;
+  parsed.travelers = ctx.travelers;
+  parsed.travelerCount = ctx.count;
+  parsed.currency = ctx.currCode;
+  parsed.currencySymbol = ctx.currSym;
+  parsed.maxBudget = parsedMaxBudget;
+  parsed.generationSource = 'groq-standard';
+  parsed.groundingUsed = false;
+  parsed.sources = [];
+  parsed.weatherSnapshot = ctx.weatherSnapshot;
+  parsed.packingChecklist = ctx.packingChecklist;
+  parsed.summary = parsed.strictPlan.summary;
+  parsed.estimatedCost = parsed.strictPlan.estimatedCost;
+  parsed.itinerary = parsed.strictPlan.itinerary;
+
+  return parsed;
+}
+
+// Backward-compatible alias for existing tests or imports
+const parseAndValidateGeminiResponse = parseAndValidateAIResponse;
+
+/**
+ * Conversational Refinement Engine ("Refine My Trip")
+ * Modifies an existing itinerary based on user natural language instruction
+ * using Groq with procedural fallback, preserving effective tier, currency,
+ * traveler count, duration, and maxBudget unless explicitly changed.
+ */
+async function refineTripPlan({ existingItinerary, instruction, destination, currency = null, maxBudget = null }) {
+  const safeExisting = existingItinerary && typeof existingItinerary === 'object' ? existingItinerary : {};
+  const geo = normalizeDestination(destination || safeExisting.destination);
+  const rawCurrency = currency || safeExisting.estimatedCost?.currency || 'INR';
+  const currCode = rawCurrency === 'USD' ? 'USD' : 'INR';
+  const currSym = currCode === 'USD' ? '$' : '₹';
+
+  const rawTier = String(safeExisting.budget || 'moderate').trim().toLowerCase();
+  let effectiveTier = ['budget', 'moderate', 'luxury'].includes(rawTier) ? rawTier : 'moderate';
+
+  // Honor explicit user tier-switch requests while preserving original tier otherwise
+  if (/\b(switch|change|downgrade|move)\s+(?:to|into)\s+(budget|cheap)\b/i.test(instruction || '')) {
+    effectiveTier = 'budget';
+  } else if (/\b(switch|change|upgrade|move)\s+(?:to|into)\s+luxury\b/i.test(instruction || '')) {
+    effectiveTier = 'luxury';
+  } else if (/\b(switch|change|upgrade|downgrade|move)\s+(?:to|into)\s+moderate\b/i.test(instruction || '')) {
+    effectiveTier = 'moderate';
+  }
+
+  const effectiveTravelerCount = Math.max(parseInt(safeExisting.travelerCount, 10) || 1, 1);
+  const effectiveDuration = Math.max(
+    parseInt(safeExisting.duration, 10) || (Array.isArray(safeExisting.itinerary) ? safeExisting.itinerary.length : 3) || 3,
+    1
+  );
+  const effectiveMaxBudget = parseOptionalMaxBudget(
+    maxBudget !== null && maxBudget !== undefined ? maxBudget : safeExisting.maxBudget
+  );
+
+  if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim() !== '') {
+    try {
+      const model = getGroqModel();
+      console.log(`[Refinement] Refining ${effectiveTier} itinerary for ${geo.normalized} via Groq (${model})...`);
+
+      const prompt = `You are an expert travel itinerary editor.
+Current ${effectiveTier}-tier Itinerary for ${geo.normalized} (${effectiveTravelerCount} traveler(s), ${effectiveDuration} days, currency ${currCode}):
+${JSON.stringify(safeExisting.itinerary || [])}
+
+User Refinement Request: "${instruction}"
+
+Instructions:
+1. Update the itinerary based ONLY on the user's request (e.g. swap activity, change pace, make kid-friendly, add adventure, optimize budget).
+2. Keep the same day structure and Morning/Afternoon/Evening slots.
+3. Keep clean titles without "Day 1:" prefixes.
+4. Output valid, raw JSON only matching this schema:
+{
+  "itinerary": [
+    {
+      "day": 1,
+      "title": "Day Highlight / Theme",
+      "theme": "Day Theme",
+      "activities": [
+        {
+          "time": "Morning",
+          "title": "Activity Name",
+          "description": "Engaging description",
+          "location": "Location",
+          "estimatedCost": "${currSym}300",
+          "tips": "Tip"
+        }
+      ]
+    }
+  ],
+  "refinementSummary": "1 sentence describing what was modified"
+}`;
+
+      const aiResponse = await callGroqChat({
+        messages: [
+          { role: 'system', content: 'You are an expert travel editor. Always output strictly valid JSON.' },
+          { role: 'user', content: prompt }
+        ],
+        temperature: 0.3,
+        maxTokens: 4096
+      });
+
+      const parsed = aiResponse.parsed;
+
+      if (parsed && Array.isArray(parsed.itinerary) && parsed.itinerary.length > 0) {
+        parsed.itinerary = parsed.itinerary.map((d, dayIdx) => {
+          const cleanDayTitle = d.title
+            ? d.title.replace(/^Day\s*\d+\s*:\s*/i, '').trim()
+            : (d.theme || `Day ${dayIdx + 1}`);
+          const activities = Array.isArray(d.activities)
+            ? d.activities.map((act) => ({
+                ...act,
+                location: act.location || geo.normalized,
+                estimatedCost: act.estimatedCost || 'Free',
+                tips: act.tips || '',
+                coordinates: getActivityCoordinates(geo, dayIdx + 1, act.time)
+              }))
+            : [];
+          return {
+            day: dayIdx + 1,
+            title: cleanDayTitle,
+            theme: d.theme || cleanDayTitle,
+            activities
+          };
+        });
+
+        // Revalidate budget independently preserving effective tier, travelers, duration, and maxBudget
+        const updatedCost = validateAndOptimizeBudget({
+          plan: { itinerary: parsed.itinerary },
+          tier: effectiveTier,
+          maxBudget: effectiveMaxBudget,
+          travelerCount: effectiveTravelerCount,
+          duration: effectiveDuration,
+          currency: currCode
+        });
+
+        return {
+          success: true,
+          itinerary: parsed.itinerary,
+          estimatedCost: updatedCost,
+          budget: effectiveTier,
+          travelerCount: effectiveTravelerCount,
+          duration: effectiveDuration,
+          maxBudget: effectiveMaxBudget,
+          refinementSummary: parsed.refinementSummary || 'Updated itinerary per your instructions.'
+        };
+      }
+    } catch (err) {
+      logAIError('Groq', getGroqModel(), err);
+      console.warn('[Refinement] Groq refinement error, falling back to procedural refiner:', err.message);
+    }
+  }
+
+  // Procedural Refinement Fallback
+  const lowerInst = (instruction || '').toLowerCase();
+  const modifiedItinerary = JSON.parse(JSON.stringify(safeExisting.itinerary || []));
+  let note = 'Adjusted itinerary per your request.';
+
+  if (lowerInst.includes('cheap') || lowerInst.includes('budget') || lowerInst.includes('less cost') || lowerInst.includes('reduce')) {
+    note = 'Replaced paid activities with scenic walks, public viewpoints, and low-cost heritage entry.';
+    modifiedItinerary.forEach((d) => {
+      if (Array.isArray(d.activities)) {
+        d.activities.forEach((a) => {
+          a.estimatedCost = currCode === 'USD' ? '$5' : '₹100';
+          if (!a.tips || !a.tips.includes('Free public viewing hours.')) {
+            a.tips = (a.tips ? `${a.tips} • ` : '') + 'Free public viewing hours.';
+          }
+        });
+      }
+    });
+  } else if (lowerInst.includes('adventure') || lowerInst.includes('thrill')) {
+    note = 'Added outdoor adventure and nature hiking highlights.';
+    if (modifiedItinerary[0]?.activities?.[1]) {
+      modifiedItinerary[0].activities[1].title = 'Afternoon: Guided Nature & Adventure Trail';
+      modifiedItinerary[0].activities[1].description = 'Scenic trail hiking and panoramic vantage point exploration.';
+    }
+  } else if (lowerInst.includes('relax') || lowerInst.includes('less tiring') || lowerInst.includes('chill')) {
+    note = 'Replaced packed schedules with leisure cafe time and relaxing sunset promenades.';
+    if (modifiedItinerary[0]?.activities?.[1]) {
+      modifiedItinerary[0].activities[1].title = 'Afternoon: Leisure Cafe & Artisan Stroll';
+      modifiedItinerary[0].activities[1].description = 'Slow-paced exploration with local chai and artisan crafts.';
+    }
+  }
+
+  const finalDuration = modifiedItinerary.length > 0 ? modifiedItinerary.length : effectiveDuration;
+  const updatedCost = validateAndOptimizeBudget({
+    plan: { itinerary: modifiedItinerary },
+    tier: effectiveTier,
+    maxBudget: effectiveMaxBudget,
+    travelerCount: effectiveTravelerCount,
+    duration: finalDuration,
+    currency: currCode
+  });
+
+  return {
+    success: true,
+    itinerary: modifiedItinerary,
+    estimatedCost: updatedCost,
+    budget: effectiveTier,
+    travelerCount: effectiveTravelerCount,
+    duration: finalDuration,
+    maxBudget: effectiveMaxBudget,
+    refinementSummary: note
+  };
+}
+
+module.exports = {
+  generateTripPlan,
+  refineTripPlan,
+  synthesizeItinerary,
+  parseAndValidateAIResponse,
+  parseAndValidateGeminiResponse,
+  callGroqChat,
+  resolvePlanTiers,
+  parseOptionalMaxBudget
+};
+

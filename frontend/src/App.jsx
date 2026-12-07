@@ -4,6 +4,8 @@ import { AuthProvider, AuthContext } from './context/AuthContext';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
+import TripPlanner from './pages/TripPlanner';
+import MyTrips from './pages/MyTrips';
 
 const ProtectedRoute = ({ children }) => {
   const { token, loading } = useContext(AuthContext);
@@ -68,6 +70,22 @@ function App() {
             element={
               <ProtectedRoute>
                 <Dashboard />
+              </ProtectedRoute>
+            } 
+          />
+          <Route 
+            path="/plan-trip" 
+            element={
+              <ProtectedRoute>
+                <TripPlanner />
+              </ProtectedRoute>
+            } 
+          />
+          <Route 
+            path="/my-trips" 
+            element={
+              <ProtectedRoute>
+                <MyTrips />
               </ProtectedRoute>
             } 
           />

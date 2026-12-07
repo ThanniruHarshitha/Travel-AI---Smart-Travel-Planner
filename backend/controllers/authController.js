@@ -46,8 +46,15 @@ const registerUser = async (req, res) => {
     });
 
     if (user) {
+      const token = jwt.sign(
+        { id: user._id },
+        process.env.JWT_SECRET,
+        { expiresIn: '30d' }
+      );
+
       res.status(201).json({
-        message: 'Registration successful! Please login.',
+        message: 'Registration successful!',
+        token,
         user: {
           _id: user._id,
           name: user.name,
