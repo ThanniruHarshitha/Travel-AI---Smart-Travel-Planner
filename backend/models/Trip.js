@@ -62,6 +62,16 @@ const PackingItemSchema = new mongoose.Schema({
   }
 }, { _id: false });
 
+const CostValidationErrorSchema = new mongoose.Schema({
+  day: { type: Number, default: null },
+  activityIndex: { type: Number, default: null },
+  time: { type: String, default: null },
+  title: { type: String, default: '' },
+  originalCost: { type: mongoose.Schema.Types.Mixed, default: null },
+  errorType: { type: String, default: '' },
+  message: { type: String, default: '' }
+}, { _id: false });
+
 const SourceCitationSchema = new mongoose.Schema({
   title: String,
   url: String
@@ -102,8 +112,14 @@ const TripSchema = new mongoose.Schema({
     type: String,
     default: 'moderate'
   },
+  planType: {
+    type: String,
+    enum: ['strict', 'enhanced', null],
+    default: null
+  },
   maxBudget: {
-    type: Number
+    type: Number,
+    default: null
   },
   travelers: {
     type: String,
@@ -130,19 +146,107 @@ const TripSchema = new mongoose.Schema({
       type: String,
       default: '₹'
     },
-    min: Number,
-    max: Number,
-    perPerson: Number,
+    min: {
+      type: Number,
+      default: null
+    },
+    max: {
+      type: Number,
+      default: null
+    },
+    perPerson: {
+      type: Number,
+      default: null
+    },
     isBudgetValidated: {
       type: Boolean,
-      default: true
+      default: null
+    },
+    isBudgetFeasible: {
+      type: Boolean,
+      default: null
+    },
+    validationStatus: {
+      type: String,
+      enum: [
+        'within_budget',
+        'optimized_within_budget',
+        'exceeds_budget_infeasible',
+        'exceeds_budget_ceiling',
+        'no_ceiling_provided',
+        'currency_mismatch',
+        'invalid_activity_costs',
+        'currency_and_cost_validation_failed',
+        null
+      ],
+      default: null
+    },
+    budgetShortfall: {
+      type: Number,
+      default: null
+    },
+    isOptimized: {
+      type: Boolean,
+      default: null
+    },
+    optimizationNotes: {
+      type: [String],
+      default: []
+    },
+    preferredTier: {
+      type: String,
+      default: null
+    },
+    effectiveChoices: {
+      stay: { type: String, default: null },
+      food: { type: String, default: null },
+      transport: { type: String, default: null }
+    },
+    compromises: {
+      type: [String],
+      default: []
+    },
+    minimumFeasibleCost: {
+      type: Number,
+      default: null
+    },
+    hasCurrencyMismatch: {
+      type: Boolean,
+      default: null
+    },
+    hasInvalidCosts: {
+      type: Boolean,
+      default: null
+    },
+    costValidationErrors: {
+      type: [CostValidationErrorSchema],
+      default: []
+    },
+    components: {
+      stay: { type: Number, default: null },
+      food: { type: Number, default: null },
+      transport: { type: Number, default: null },
+      activities: { type: Number, default: null },
+      misc: { type: Number, default: null },
+      subtotal: { type: Number, default: null },
+      total: { type: Number, default: null }
     },
     breakdown: {
       stay: String,
       food: String,
       activities: String,
-      transport: String
+      transport: String,
+      misc: String
     }
+  },
+  upgradeDetails: {
+    totalExtra: { type: Number, default: null },
+    extraPerPerson: { type: Number, default: null },
+    percentageIncrease: { type: Number, default: null },
+    extraOverUserBudget: { type: Number, default: null },
+    indicativeTarget: { type: Number, default: null },
+    serviceImprovements: { type: [String], default: [] },
+    perks: { type: [String], default: [] }
   },
   itinerary: [DayPlanSchema],
   generationSource: {

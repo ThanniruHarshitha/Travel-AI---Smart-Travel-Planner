@@ -67,31 +67,85 @@ const SEASONAL_CLIMATE = {
 };
 
 /**
- * Fetch weather for a destination
+ * Fetch weather for a destination, supporting current weather, 5-day OpenWeatherMap
+ * forecast when startDate is within the 5-day window, and seasonal climatology fallback.
  */
-async function getDestinationWeather(destinationName) {
+async function getDestinationWeather(destinationName, { startDate = null, endDate = null, duration = 3 } = {}) {
   const norm = normalizeDestination(destinationName);
   const cityKey = norm.normalized.toLowerCase();
+  const retrievedAt = new Date().toISOString();
 
-  // Try OpenWeatherMap API if API key is present
-  if (process.env.WEATHER_API_KEY && process.env.WEATHER_API_KEY.trim() !== '') {
+  let parsedStart = null;
+  if (startDate) {
+    const d = new Date(startDate);
+    if (!Number.isNaN(d.getTime())) parsedStart = d;
+  }
+
+  const now = new Date();
+  const fiveDaysFromNow = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
+  const isWithinForecastWindow = parsedStart ? (parsedStart >= new Date(now.getTime() - 24 * 60 * 60 * 1000) && parsedStart <= fiveDaysFromNow) : false;
+  const isBeyondForecastWindow = parsedStart ? parsedStart > fiveDaysFromNow : false;
+
+  // Try OpenWeatherMap API if API key is present and dates are not beyond 5-day forecast window
+  if (process.env.WEATHER_API_KEY && process.env.WEATHER_API_KEY.trim() !== '' && !isBeyondForecastWindow) {
+    const apiKey = process.env.WEATHER_API_KEY.trim();
     try {
-      const apiKey = process.env.WEATHER_API_KEY;
-      const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(norm.normalized)}&appid=${apiKey}&units=metric`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          source: 'live-api',
-          destination: norm.normalized,
-          temp: `${Math.round(data.main.temp)}°C`,
-          feelsLike: `${Math.round(data.main.feels_like)}°C`,
-          condition: data.weather?.[0]?.description || 'Clear skies',
-          humidity: `${data.main.humidity}%`,
-          wind: `${Math.round(data.wind.speed * 3.6)} km/h`,
-          advisory: data.main.temp > 33 ? 'High temperatures expected. Schedule outdoor visits in morning/evening.' : 'Pleasant weather for outdoor sightseeing.',
-          clothing: data.main.temp < 15 ? ['Warm woolen layers', 'Jacket', 'Comfortable walking shoes'] : ['Breathable cottons', 'Sunglasses', 'Sun protection']
-        };
+      if (isWithinForecastWindow) {
+        const forecastUrl = `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(norm.normalized)}&appid=${apiKey}&units=metric`;
+        const fRes = await fetch(forecastUrl);
+        if (fRes.ok) {
+          const fData = await fRes.json();
+          const list = Array.isArray(fData.list) ? fData.list : [];
+          const endLimit = endDate && !Number.isNaN(new Date(endDate).getTime())
+            ? new Date(endDate)
+            : new Date(parsedStart.getTime() + (Math.max(parseInt(duration, 10) || 3, 1) - 1) * 24 * 60 * 60 * 1000);
+          const matching = list.filter((item) => {
+            const dt = new Date(item.dt * 1000);
+            return dt >= new Date(parsedStart.toDateString()) && dt <= new Date(endLimit.getTime() + 24 * 60 * 60 * 1000);
+          });
+          const sample = matching.length > 0 ? matching : list.slice(0, 8);
+          if (sample.length > 0) {
+            const temps = sample.map((s) => s.main?.temp).filter((t) => typeof t === 'number');
+            const minT = Math.round(Math.min(...temps));
+            const maxT = Math.round(Math.max(...temps));
+            const hasRain = sample.some((s) => /rain|drizzle|thunderstorm/i.test(s.weather?.[0]?.main || ''));
+            const forecastDates = Array.from(new Set(sample.map((s) => new Date(s.dt * 1000).toISOString().slice(0, 10))));
+            return {
+              source: 'live-api',
+              weatherType: 'forecast',
+              destination: norm.normalized,
+              retrievedAt,
+              forecastDates,
+              coverageNote: `5-day OpenWeatherMap forecast covering ${forecastDates[0]} to ${forecastDates[forecastDates.length - 1]}.`,
+              temp: minT === maxT ? `${minT}°C` : `${minT}°C - ${maxT}°C`,
+              condition: sample[0].weather?.[0]?.description || 'Forecast available',
+              precipitation: hasRain ? 'Rain expected during forecast window' : 'Low rain probability',
+              advisory: hasRain ? 'Rain is forecasted during your travel dates. Pack waterproof gear.' : (maxT > 33 ? 'Warm temperatures forecasted; plan outdoor visits in morning/evening.' : 'Favorable forecast for outdoor sightseeing.'),
+              clothing: minT < 15 ? ['Warm layers', 'Jacket', 'Walking shoes'] : hasRain ? ['Raincoat or umbrella', 'Quick-dry footwear', 'Breathable cottons'] : ['Breathable cottons', 'Sunglasses', 'Sun protection']
+            };
+          }
+        }
+      } else {
+        const url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(norm.normalized)}&appid=${apiKey}&units=metric`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          return {
+            source: 'live-api',
+            weatherType: 'current',
+            destination: norm.normalized,
+            retrievedAt,
+            forecastDates: [],
+            coverageNote: 'Current live weather observation (not a future date forecast).',
+            temp: `${Math.round(data.main.temp)}°C`,
+            feelsLike: `${Math.round(data.main.feels_like)}°C`,
+            condition: data.weather?.[0]?.description || 'Clear skies',
+            humidity: `${data.main.humidity}%`,
+            wind: `${Math.round(data.wind.speed * 3.6)} km/h`,
+            advisory: data.main.temp > 33 ? 'High temperatures expected. Schedule outdoor visits in morning/evening.' : 'Pleasant weather for outdoor sightseeing.',
+            clothing: data.main.temp < 15 ? ['Warm woolen layers', 'Jacket', 'Comfortable walking shoes'] : ['Breathable cottons', 'Sunglasses', 'Sun protection']
+          };
+        }
       }
     } catch (err) {
       console.warn('Weather API call failed, falling back to seasonal climatology:', err.message);
@@ -101,7 +155,6 @@ async function getDestinationWeather(destinationName) {
   // Fallback to rich seasonal climatology
   let climate = SEASONAL_CLIMATE[cityKey];
   if (!climate) {
-    // Find partial match
     for (const [key, val] of Object.entries(SEASONAL_CLIMATE)) {
       if (cityKey.includes(key) || key.includes(cityKey)) {
         climate = val;
@@ -122,7 +175,13 @@ async function getDestinationWeather(destinationName) {
 
   return {
     source: 'seasonal-climatology',
+    weatherType: 'seasonal-estimate',
     destination: norm.normalized,
+    retrievedAt,
+    forecastDates: [],
+    coverageNote: isBeyondForecastWindow
+      ? 'Travel dates are beyond the 5-day live forecast window; showing estimated seasonal guidance.'
+      : 'Estimated seasonal guidance (live weather API unavailable or not configured).',
     temp: climate.temp,
     condition: climate.condition,
     precipitation: climate.precipitation,

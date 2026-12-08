@@ -1,12 +1,23 @@
-import React, { useState, useContext, useEffect } from 'react';
+import React, { useState, useContext, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
-import { generateTripAPI, saveTripAPI } from '../services/api';
+import { generateTripAPI, saveTripAPI, recalculateBudgetAPI } from '../services/api';
 import ItineraryMap from '../components/ItineraryMap';
 import WeatherWidget from '../components/WeatherWidget';
 import PackingChecklist from '../components/PackingChecklist';
 import RefinementChat from '../components/RefinementChat';
 import EditActivityModal from '../components/EditActivityModal';
+import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
+import PrintableItinerary from '../components/PrintableItinerary';
+import {
+  formatCurrency,
+  formatCostRange,
+  formatActivityCost,
+  formatActivityCostLabel,
+  getBudgetStatusInfo,
+  getCurrencyCode,
+  isValidFiniteNumber
+} from '../utils/budgetFormatters';
 import { 
   Compass, 
   MapPin, 
@@ -109,6 +120,14 @@ const TripPlanner = () => {
   const [activeDay, setActiveDay] = useState(1); // can be number or 'all'
   const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [isBudgetStaleByPlan, setIsBudgetStaleByPlan] = useState({ strict: false, enhanced: false });
+  const [isRecalculatingByPlan, setIsRecalculatingByPlan] = useState({ strict: false, enhanced: false });
+  const [recalcErrorByPlan, setRecalcErrorByPlan] = useState({ strict: null, enhanced: null });
+  const recalcRequestIdsRef = useRef({ strict: 0, enhanced: 0 });
+  const recalcAbortsRef = useRef({ strict: null, enhanced: null });
+  const isBudgetStale = isBudgetStaleByPlan[activePlanType] || false;
+  const isRecalculatingBudget = isRecalculatingByPlan[activePlanType] || false;
+  const recalcError = recalcErrorByPlan[activePlanType] || null;
 
   // New Interactive Feature States
   const [showMap, setShowMap] = useState(true);
@@ -313,6 +332,8 @@ const TripPlanner = () => {
         setDualPlanData(response.data);
         setActivePlanType('strict');
         setActiveDay(1);
+        setIsBudgetStaleByPlan({ strict: false, enhanced: false });
+        setRecalcErrorByPlan({ strict: null, enhanced: null });
       } else {
         throw new Error('No itinerary data received from generator');
       }
@@ -324,22 +345,32 @@ const TripPlanner = () => {
   };
 
   // Active plan resolution
-  const currentPlan = dualPlanData 
+  const currentPlan = dualPlanData && !dualPlanData.infeasible && !dualPlanData.constructionFailed
     ? (activePlanType === 'enhanced' && dualPlanData.enhancedPlan ? dualPlanData.enhancedPlan : dualPlanData.strictPlan || dualPlanData)
     : null;
 
   // Save Active Trip Plan with enriched attributes
   const handleSaveTrip = async () => {
-    if (!currentPlan || isSaved) return;
+    if (!currentPlan || isSaved || isRecalculatingBudget) return;
 
     setIsSaving(true);
     setError(null);
 
     try {
+      const selectedPlanType = activePlanType === 'enhanced' && dualPlanData.enhancedPlan ? 'enhanced' : 'strict';
+      const effectiveMaxBudget = isValidFiniteNumber(dualPlanData.maxBudget)
+        ? dualPlanData.maxBudget
+        : (maxBudget ? parseFloat(maxBudget) : null);
+
       const payloadToSave = {
         ...currentPlan,
+        planType: selectedPlanType,
+        budget: currentPlan.budget || budget,
+        country: dualPlanData.country || currentPlan.country || 'India',
+        currency: getCurrencyCode(currentPlan.estimatedCost, currency),
         travelerCount: dualPlanData.travelerCount || travelerCount,
-        maxBudget: dualPlanData.maxBudget || (maxBudget ? parseFloat(maxBudget) : undefined),
+        maxBudget: effectiveMaxBudget,
+        upgradeDetails: selectedPlanType === 'enhanced' ? (dualPlanData.upgradeDetails || undefined) : undefined,
         generationSource: dualPlanData.generationSource || 'procedural-fallback',
         groundingUsed: !!dualPlanData.groundingUsed,
         sources: dualPlanData.sources || [],
@@ -348,7 +379,22 @@ const TripPlanner = () => {
         coordinates: dualPlanData.coordinates || null
       };
 
-      await saveTripAPI(payloadToSave, token);
+      const saveResponse = await saveTripAPI(payloadToSave, token);
+      if (saveResponse?.data) {
+        const saved = saveResponse.data;
+        setDualPlanData((prev) => {
+          if (!prev) return prev;
+          const updatedActive = {
+            ...currentPlan,
+            itinerary: saved.itinerary || currentPlan.itinerary,
+            estimatedCost: saved.estimatedCost || currentPlan.estimatedCost
+          };
+          return selectedPlanType === 'enhanced'
+            ? { ...prev, enhancedPlan: updatedActive }
+            : { ...prev, strictPlan: updatedActive, itinerary: updatedActive.itinerary, estimatedCost: updatedActive.estimatedCost };
+        });
+      }
+      setIsBudgetStaleByPlan((prev) => ({ ...prev, [selectedPlanType]: false }));
       setIsSaved(true);
     } catch (err) {
       setError(err.message || 'Failed to save trip to your account');
@@ -357,16 +403,129 @@ const TripPlanner = () => {
     }
   };
 
+  // Recompute upgradeDetails comparison from valid finite totals only
+  const computeUpgradeDetails = (strictCost, enhancedCost, maxBudgetVal, countVal, existingPerks) => {
+    const strictMax = strictCost?.max;
+    const enhancedMax = enhancedCost?.max;
+    const bothValid = isValidFiniteNumber(strictMax) && isValidFiniteNumber(enhancedMax);
+    const totalExtra = bothValid ? Math.max(enhancedMax - strictMax, 0) : null;
+    const extraPerPerson = totalExtra !== null && countVal > 0 ? Math.round(totalExtra / countVal) : null;
+    const extraOverUserBudget = isValidFiniteNumber(enhancedMax) && isValidFiniteNumber(maxBudgetVal) && maxBudgetVal > 0
+      ? Math.max(enhancedMax - maxBudgetVal, 0)
+      : null;
+    const indicativeTarget = isValidFiniteNumber(maxBudgetVal) && maxBudgetVal > 0
+      ? Math.round(maxBudgetVal * 1.45)
+      : null;
+    return {
+      totalExtra,
+      extraPerPerson,
+      extraOverUserBudget,
+      indicativeTarget,
+      perks: existingPerks || []
+    };
+  };
+
+  // Authoritative server-side budget recalculation for manual edits (per-plan isolated)
+  const triggerBudgetRecalculation = async (targetPlanType, targetPlan) => {
+    if (!targetPlan || !dualPlanData) return;
+
+    if (recalcAbortsRef.current[targetPlanType]) {
+      recalcAbortsRef.current[targetPlanType].abort();
+    }
+    const controller = new AbortController();
+    recalcAbortsRef.current[targetPlanType] = controller;
+    const requestId = ++recalcRequestIdsRef.current[targetPlanType];
+
+    setIsRecalculatingByPlan((prev) => ({ ...prev, [targetPlanType]: true }));
+    setRecalcErrorByPlan((prev) => ({ ...prev, [targetPlanType]: null }));
+
+    try {
+      const currCode = getCurrencyCode(targetPlan.estimatedCost, currency);
+      const countVal = dualPlanData.travelerCount || travelerCount || 1;
+      const durVal = targetPlan.duration || dualPlanData.duration || duration || 3;
+      const response = await recalculateBudgetAPI(
+        {
+          itinerary: targetPlan.itinerary,
+          duration: durVal,
+          travelerCount: countVal,
+          budget: targetPlan.budget || budget,
+          currency: currCode,
+          maxBudget: dualPlanData.maxBudget ?? null,
+          planType: targetPlanType
+        },
+        token,
+        { signal: controller.signal }
+      );
+
+      if (requestId !== recalcRequestIdsRef.current[targetPlanType]) return;
+
+      const newEstimatedCost = response?.data?.estimatedCost;
+      if (!newEstimatedCost) {
+        throw new Error('Invalid recalculation response from server');
+      }
+
+      setDualPlanData((prev) => {
+        if (!prev) return prev;
+        const updatedStrict = targetPlanType === 'strict'
+          ? { ...prev.strictPlan, estimatedCost: newEstimatedCost }
+          : prev.strictPlan;
+        const updatedEnhanced = targetPlanType === 'enhanced'
+          ? { ...prev.enhancedPlan, estimatedCost: newEstimatedCost }
+          : prev.enhancedPlan;
+
+        const nextUpgradeDetails = computeUpgradeDetails(
+          updatedStrict?.estimatedCost,
+          updatedEnhanced?.estimatedCost,
+          prev.maxBudget,
+          prev.travelerCount || travelerCount || 1,
+          prev.upgradeDetails?.perks
+        );
+
+        return {
+          ...prev,
+          strictPlan: updatedStrict,
+          enhancedPlan: updatedEnhanced,
+          upgradeDetails: nextUpgradeDetails,
+          ...(targetPlanType === 'strict' ? { estimatedCost: newEstimatedCost } : {})
+        };
+      });
+      setIsBudgetStaleByPlan((prev) => ({ ...prev, [targetPlanType]: false }));
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      if (requestId !== recalcRequestIdsRef.current[targetPlanType]) return;
+      setIsBudgetStaleByPlan((prev) => ({ ...prev, [targetPlanType]: true }));
+      setRecalcErrorByPlan((prev) => ({ ...prev, [targetPlanType]: err.message || 'Failed to recalculate budget.' }));
+    } finally {
+      if (requestId === recalcRequestIdsRef.current[targetPlanType]) {
+        setIsRecalculatingByPlan((prev) => ({ ...prev, [targetPlanType]: false }));
+      }
+    }
+  };
+
   // Handler for conversational refinement updates
-  const handleRefineComplete = (updatedPlan) => {
+  const handleRefineComplete = (updatedPlan, { markStale = false, packingChecklist = null } = {}) => {
+    const targetPlanType = activePlanType === 'enhanced' && dualPlanData?.enhancedPlan ? 'enhanced' : 'strict';
     setDualPlanData((prev) => {
       if (!prev) return prev;
-      if (activePlanType === 'enhanced') {
-        return { ...prev, enhancedPlan: updatedPlan };
-      } else {
-        return { ...prev, strictPlan: updatedPlan, itinerary: updatedPlan.itinerary, estimatedCost: updatedPlan.estimatedCost };
-      }
+      const updatedStrict = targetPlanType === 'enhanced' ? prev.strictPlan : updatedPlan;
+      const updatedEnhanced = targetPlanType === 'enhanced' ? updatedPlan : prev.enhancedPlan;
+      const nextUpgradeDetails = computeUpgradeDetails(
+        updatedStrict?.estimatedCost,
+        updatedEnhanced?.estimatedCost,
+        prev.maxBudget,
+        prev.travelerCount || travelerCount || 1,
+        prev.upgradeDetails?.perks
+      );
+      return {
+        ...prev,
+        strictPlan: updatedStrict,
+        enhancedPlan: updatedEnhanced,
+        upgradeDetails: nextUpgradeDetails,
+        ...(packingChecklist ? { packingChecklist } : {}),
+        ...(targetPlanType === 'enhanced' ? {} : { itinerary: updatedPlan.itinerary, estimatedCost: updatedPlan.estimatedCost })
+      };
     });
+    setIsBudgetStaleByPlan((prev) => ({ ...prev, [targetPlanType]: markStale }));
     setIsSaved(false);
   };
 
@@ -374,15 +533,28 @@ const TripPlanner = () => {
   const handleSaveActivityModal = (formData) => {
     if (!editingActivityMeta || !currentPlan) return;
     const { dayIdx, actIdx, isNew } = editingActivityMeta;
+    const targetPlanType = activePlanType === 'enhanced' && dualPlanData?.enhancedPlan ? 'enhanced' : 'strict';
 
     const updatedItinerary = JSON.parse(JSON.stringify(currentPlan.itinerary || []));
     if (!updatedItinerary[dayIdx]) return;
 
+    const center = dualPlanData?.coordinates;
+    const approxCoords = center && isValidFiniteNumber(center.lat) && isValidFiniteNumber(center.lng)
+      ? { lat: Number((center.lat + 0.004 * (dayIdx + 1)).toFixed(5)), lng: Number((center.lng + 0.004 * (dayIdx + 1)).toFixed(5)) }
+      : undefined;
+
     if (isNew) {
+      const newActivity = { ...formData, ...(approxCoords ? { coordinates: approxCoords } : {}) };
       updatedItinerary[dayIdx].activities = updatedItinerary[dayIdx].activities || [];
-      updatedItinerary[dayIdx].activities.push(formData);
+      updatedItinerary[dayIdx].activities.push(newActivity);
     } else {
-      updatedItinerary[dayIdx].activities[actIdx] = formData;
+      const prevAct = updatedItinerary[dayIdx].activities[actIdx] || {};
+      const locationChanged = (prevAct.location || '').trim() !== (formData.location || '').trim();
+      const nextCoords = locationChanged ? approxCoords : prevAct.coordinates;
+      updatedItinerary[dayIdx].activities[actIdx] = {
+        ...formData,
+        ...(nextCoords ? { coordinates: nextCoords } : {})
+      };
     }
 
     const updatedPlan = {
@@ -390,14 +562,16 @@ const TripPlanner = () => {
       itinerary: updatedItinerary
     };
 
-    handleRefineComplete(updatedPlan);
+    handleRefineComplete(updatedPlan, { markStale: true });
     setEditingActivityMeta(null);
+    triggerBudgetRecalculation(targetPlanType, updatedPlan);
   };
 
   // Handler for deleting an activity
   const handleDeleteActivity = (dayIdx, actIdx) => {
     if (!currentPlan) return;
     if (!window.confirm('Remove this activity from your schedule?')) return;
+    const targetPlanType = activePlanType === 'enhanced' && dualPlanData?.enhancedPlan ? 'enhanced' : 'strict';
 
     const updatedItinerary = JSON.parse(JSON.stringify(currentPlan.itinerary || []));
     if (updatedItinerary[dayIdx]?.activities) {
@@ -409,7 +583,8 @@ const TripPlanner = () => {
       itinerary: updatedItinerary
     };
 
-    handleRefineComplete(updatedPlan);
+    handleRefineComplete(updatedPlan, { markStale: true });
+    triggerBudgetRecalculation(targetPlanType, updatedPlan);
   };
 
   // WhatsApp Share Functionality
@@ -420,9 +595,10 @@ const TripPlanner = () => {
     let text = `✈️ *TravelAI Itinerary (${activePlanType === 'enhanced' ? 'Upgrade Plan' : 'Strict Budget'}): ${currentPlan.destination}*\n`;
     text += `🗓️ *Duration:* ${currentPlan.duration} Days | 👥 *Travelers:* ${currentPlan.travelerCount || travelerCount}\n`;
     if (currentPlan.estimatedCost) {
-      text += `🏷️ *Estimated Total:* ${currSym}${currentPlan.estimatedCost.min?.toLocaleString('en-IN') || 0} - ${currSym}${currentPlan.estimatedCost.max?.toLocaleString('en-IN') || 0} (${currentPlan.estimatedCost.currency || currency})\n`;
-      if (currentPlan.estimatedCost.perPerson) {
-        text += `👤 *Per Person:* ~${currSym}${currentPlan.estimatedCost.perPerson.toLocaleString('en-IN')}\n`;
+      const planCurr = getCurrencyCode(currentPlan.estimatedCost, currency);
+      text += `🏷️ *Estimated Total:* ${formatCostRange(currentPlan.estimatedCost.min, currentPlan.estimatedCost.max, planCurr)} (${planCurr})\n`;
+      if (isValidFiniteNumber(currentPlan.estimatedCost.perPerson)) {
+        text += `👤 *Per Person:* ~${formatCurrency(currentPlan.estimatedCost.perPerson, planCurr)}\n`;
       }
     }
     if (currentPlan.summary) {
@@ -523,7 +699,7 @@ const TripPlanner = () => {
       </nav>
 
       {/* Main Container */}
-      <main className="dashboard-main">
+      <main className="dashboard-main screen-only-view">
         {/* Error Alert */}
         {error && (
           <div className="alert alert-error" style={{ maxWidth: '900px', margin: '0 auto 1.5rem' }}>
@@ -862,6 +1038,68 @@ const TripPlanner = () => {
         )}
 
         {/* State 3: Display Generated Itinerary */}
+        {!isGenerating && dualPlanData?.infeasible && (
+          <div className="glass-panel" id="infeasible-budget-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
+            <h2 style={{ color: '#FCA5A5', marginBottom: '0.75rem' }}>Budget Below Minimum Feasible Cost</h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+              {dualPlanData.reason}
+            </p>
+            <div className="cost-grid" style={{ marginBottom: '1.25rem' }}>
+              <div className="cost-card">
+                <div className="cost-card-header">Your Maximum Budget</div>
+                <div className="cost-card-val">{formatCurrency(dualPlanData.maxBudget, dualPlanData.currency || currency)}</div>
+              </div>
+              <div className="cost-card">
+                <div className="cost-card-header">Minimum Supported Cost</div>
+                <div className="cost-card-val">{formatCurrency(dualPlanData.minimumFeasibleCost, dualPlanData.currency || currency)}</div>
+              </div>
+              <div className="cost-card">
+                <div className="cost-card-header">Required Additional Budget</div>
+                <div className="cost-card-val" style={{ color: '#FCA5A5' }}>{formatCurrency(dualPlanData.shortfall, dualPlanData.currency || currency)}</div>
+              </div>
+            </div>
+            {Array.isArray(dualPlanData.adjustmentSuggestions) && dualPlanData.adjustmentSuggestions.length > 0 && (
+              <div style={{ marginBottom: '1.25rem' }}>
+                <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Suggested Parameter Adjustments</div>
+                <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'var(--text-secondary)' }}>
+                  {dualPlanData.adjustmentSuggestions.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setDualPlanData(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Adjust Parameters
+            </button>
+          </div>
+        )}
+
+        {!isGenerating && dualPlanData?.constructionFailed && (
+          <div className="glass-panel" id="construction-failed-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+            <h2 style={{ color: '#FDE68A', marginBottom: '0.75rem' }}>Unable to Construct Compliant Itinerary</h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+              {dualPlanData.reason || 'Could not construct an itinerary within your maximum budget despite optimization.'}
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setDualPlanData(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Adjust Parameters
+            </button>
+          </div>
+        )}
+
         {!isGenerating && dualPlanData && currentPlan && (
           <div className="itinerary-container">
             {/* Grounding Status & Source Citations Bar */}
@@ -887,12 +1125,26 @@ const TripPlanner = () => {
                 </span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <ShieldCheck size={15} color="#10B981" />
-                <span style={{ color: '#34D399', fontWeight: 600 }}>
-                  Independently Budget Validated
-                </span>
-              </div>
+              {(() => {
+                const activeStatus = getBudgetStatusInfo({
+                  estimatedCost: currentPlan.estimatedCost,
+                  maxBudget: dualPlanData.maxBudget,
+                  planType: activePlanType,
+                  isBudgetStale
+                });
+                const statusColor =
+                  activeStatus.tone === 'success' ? '#34D399' :
+                  activeStatus.tone === 'error' ? '#FCA5A5' :
+                  activeStatus.tone === 'warning' ? '#FBBF24' : '#93C5FD';
+                return (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <ShieldCheck size={15} color={statusColor} />
+                    <span style={{ color: statusColor, fontWeight: 600 }}>
+                      {activeStatus.badgeLabel}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Action Bar */}
@@ -957,7 +1209,7 @@ const TripPlanner = () => {
                 {/* Save Itinerary Button */}
                 <button
                   onClick={handleSaveTrip}
-                  disabled={isSaving || isSaved}
+                  disabled={isSaving || isSaved || isRecalculatingBudget}
                   className={`btn ${isSaved ? 'btn-secondary' : 'btn-primary'}`}
                   style={{ width: 'auto' }}
                   id="save-trip-btn"
@@ -994,61 +1246,78 @@ const TripPlanner = () => {
               <RefinementChat
                 currentPlan={currentPlan}
                 token={token}
+                existingChecklist={dualPlanData?.packingChecklist || null}
+                weatherSnapshot={dualPlanData?.weatherSnapshot || null}
                 onRefineComplete={handleRefineComplete}
                 onClose={() => setShowRefinementChat(false)}
               />
             )}
 
             {/* ================= DUAL ITINERARY TABS TOGGLE ================= */}
-            {dualPlanData.strictPlan && dualPlanData.enhancedPlan && (
-              <div className="dual-plan-nav">
-                {/* Strict Budget Tab */}
-                <div 
-                  className={`dual-tab-btn ${activePlanType === 'strict' ? 'active' : ''}`}
-                  onClick={() => {
-                    setActivePlanType('strict');
-                    setActiveDay(1);
-                  }}
-                  id="tab-strict-plan"
-                >
-                  <div className="dual-tab-top">
-                    <span className="dual-tab-title">Within My Budget</span>
-                    <span className="dual-tab-badge badge-strict">
-                      {dualPlanData.maxBudget ? `Fit: Under ₹${dualPlanData.maxBudget.toLocaleString('en-IN')}` : 'Budget Strict'}
-                    </span>
+            {dualPlanData.strictPlan && dualPlanData.enhancedPlan && (() => {
+              const strictCurr = getCurrencyCode(dualPlanData.strictPlan.estimatedCost, currency);
+              const enhancedCurr = getCurrencyCode(dualPlanData.enhancedPlan.estimatedCost, currency);
+              const strictStatus = getBudgetStatusInfo({
+                estimatedCost: dualPlanData.strictPlan.estimatedCost,
+                maxBudget: dualPlanData.maxBudget,
+                planType: 'strict',
+                isBudgetStale: activePlanType === 'strict' && isBudgetStale
+              });
+              const extraPerPerson = dualPlanData.upgradeDetails?.extraPerPerson;
+              return (
+                <div className="dual-plan-nav">
+                  {/* Strict Budget Tab */}
+                  <div 
+                    className={`dual-tab-btn ${activePlanType === 'strict' ? 'active' : ''}`}
+                    onClick={() => {
+                      setActivePlanType('strict');
+                      setActiveDay(1);
+                    }}
+                    id="tab-strict-plan"
+                  >
+                    <div className="dual-tab-top">
+                      <span className="dual-tab-title">Primary Travel Plan</span>
+                      <span className={`dual-tab-badge badge-strict tone-${strictStatus.tone}`}>
+                        {strictStatus.badgeLabel}
+                      </span>
+                    </div>
+                    <div className="dual-tab-amount">
+                      {formatCurrency(dualPlanData.strictPlan.estimatedCost?.max, strictCurr, 'Unavailable')}
+                    </div>
+                    <div className="dual-tab-sub">
+                      ~{formatCurrency(dualPlanData.strictPlan.estimatedCost?.perPerson, strictCurr, 'Unavailable')} per person • {dualPlanData.strictPlan.budget || 'budget'} tier
+                    </div>
                   </div>
-                  <div className="dual-tab-amount">
-                    {currSymbol}{dualPlanData.strictPlan.estimatedCost?.max?.toLocaleString('en-IN') || 0}
-                  </div>
-                  <div className="dual-tab-sub">
-                    ~{currSymbol}{dualPlanData.strictPlan.estimatedCost?.perPerson?.toLocaleString('en-IN') || 0} per person • Hostels, local food & transit
-                  </div>
-                </div>
 
-                {/* Recommended Upgrade Tab */}
-                <div 
-                  className={`dual-tab-btn ${activePlanType === 'enhanced' ? 'active' : ''}`}
-                  onClick={() => {
-                    setActivePlanType('enhanced');
-                    setActiveDay(1);
-                  }}
-                  id="tab-enhanced-plan"
-                >
-                  <div className="dual-tab-top">
-                    <span className="dual-tab-title">Recommended Upgrade</span>
-                    <span className="dual-tab-badge badge-upgrade">
-                      +₹{dualPlanData.upgradeDetails?.extraPerPerson?.toLocaleString('en-IN') || 3000}/person
-                    </span>
-                  </div>
-                  <div className="dual-tab-amount">
-                    {currSymbol}{dualPlanData.enhancedPlan.estimatedCost?.max?.toLocaleString('en-IN') || 0}
-                  </div>
-                  <div className="dual-tab-sub">
-                    ~{currSymbol}{dualPlanData.enhancedPlan.estimatedCost?.perPerson?.toLocaleString('en-IN') || 0} per person • Boutique stays & private AC cabs
+                  {/* Recommended Upgrade Tab */}
+                  <div 
+                    className={`dual-tab-btn ${activePlanType === 'enhanced' ? 'active' : ''}`}
+                    onClick={() => {
+                      setActivePlanType('enhanced');
+                      setActiveDay(1);
+                    }}
+                    id="tab-enhanced-plan"
+                  >
+                    <div className="dual-tab-top">
+                      <span className="dual-tab-title">
+                        {dualPlanData.enhancedPlan.budget === 'luxury' ? 'Luxury Alternative' : 'Recommended Upgrade'}
+                      </span>
+                      <span className="dual-tab-badge badge-upgrade">
+                        {isValidFiniteNumber(extraPerPerson)
+                          ? `+${formatCurrency(extraPerPerson, enhancedCurr)}/person`
+                          : 'Upgrade Option'}
+                      </span>
+                    </div>
+                    <div className="dual-tab-amount">
+                      {formatCurrency(dualPlanData.enhancedPlan.estimatedCost?.max, enhancedCurr, 'Unavailable')}
+                    </div>
+                    <div className="dual-tab-sub">
+                      ~{formatCurrency(dualPlanData.enhancedPlan.estimatedCost?.perPerson, enhancedCurr, 'Unavailable')} per person • {dualPlanData.enhancedPlan.budget || 'moderate'} tier
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Weather Radar Card */}
             <WeatherWidget 
@@ -1067,41 +1336,50 @@ const TripPlanner = () => {
             )}
 
             {/* ================= ENHANCE YOUR TRIP CALLOUT BANNER ================= */}
-            {activePlanType === 'strict' && dualPlanData.upgradeDetails && (
-              <div className="upgrade-callout-banner">
-                <div className="upgrade-callout-content">
-                  <h3 className="upgrade-callout-header">
-                    <Sparkles size={18} color="#F59E0B" />
-                    Enhance Your Experience for just ₹{dualPlanData.upgradeDetails.extraPerPerson?.toLocaleString('en-IN')} more per person!
-                  </h3>
-                  <p className="upgrade-callout-desc">
-                    Unlock beachfront / heritage resorts, private AC cabs, and curated adventure tours for a total upgrade of ₹{dualPlanData.upgradeDetails.totalExtra?.toLocaleString('en-IN')}.
-                  </p>
-                  <div className="upgrade-perks-row">
-                    {dualPlanData.upgradeDetails.perks?.slice(0, 3).map((perk, i) => (
-                      <span key={i} className="upgrade-perk-item">
-                        <Check size={12} color="#10B981" />
-                        {perk}
-                      </span>
-                    ))}
+            {activePlanType === 'strict' && dualPlanData.upgradeDetails && (() => {
+              const upgCurr = getCurrencyCode(dualPlanData.enhancedPlan?.estimatedCost || currentPlan.estimatedCost, currency);
+              const extraPP = dualPlanData.upgradeDetails.extraPerPerson;
+              const totalEx = dualPlanData.upgradeDetails.totalExtra;
+              return (
+                <div className="upgrade-callout-banner">
+                  <div className="upgrade-callout-content">
+                    <h3 className="upgrade-callout-header">
+                      <Sparkles size={18} color="#F59E0B" />
+                      {isValidFiniteNumber(extraPP)
+                        ? `Enhance Your Experience for ${formatCurrency(extraPP, upgCurr)} more per person!`
+                        : 'Enhance Your Experience with the Upgraded Plan!'}
+                    </h3>
+                    <p className="upgrade-callout-desc">
+                      {isValidFiniteNumber(totalEx)
+                        ? `Unlock upgraded stays, private transfers, and curated experiences for a total difference of ${formatCurrency(totalEx, upgCurr)}.`
+                        : 'Upgrade comparison total is currently unavailable because one of the plans has unvalidated activity costs.'}
+                    </p>
+                    <div className="upgrade-perks-row">
+                      {dualPlanData.upgradeDetails.perks?.slice(0, 3).map((perk, i) => (
+                        <span key={i} className="upgrade-perk-item">
+                          <Check size={12} color="#10B981" />
+                          {perk}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                </div>
 
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ width: 'auto', padding: '0.75rem 1.5rem', whiteSpace: 'nowrap' }}
-                  onClick={() => {
-                    setActivePlanType('enhanced');
-                    setActiveDay(1);
-                  }}
-                  id="view-upgraded-plan-cta"
-                >
-                  <TrendingUp size={16} />
-                  <span>View Upgraded Plan</span>
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ width: 'auto', padding: '0.75rem 1.5rem', whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      setActivePlanType('enhanced');
+                      setActiveDay(1);
+                    }}
+                    id="view-upgraded-plan-cta"
+                  >
+                    <TrendingUp size={16} />
+                    <span>View Upgraded Plan</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* Hero Overview */}
             <div className="itinerary-hero">
@@ -1110,7 +1388,7 @@ const TripPlanner = () => {
                   {currentPlan.destination}
                 </h1>
                 <span className={`badge ${activePlanType === 'enhanced' ? 'badge-upgrade' : 'badge-strict'}`} style={{ fontSize: '0.85rem', padding: '0.35rem 0.9rem' }}>
-                  {activePlanType === 'enhanced' ? '✨ Enhanced Upgrade Itinerary' : '🛡️ Strict Budget Itinerary'}
+                  {activePlanType === 'enhanced' ? '✨ Enhanced Travel Plan' : '🛡️ Primary Travel Plan'}
                 </span>
               </div>
 
@@ -1125,7 +1403,12 @@ const TripPlanner = () => {
                 </span>
                 <span className="hero-pill">
                   <Users size={14} color="#F59E0B" />
-                  <span style={{ textTransform: 'capitalize' }}>{currentPlan.travelerCount || travelerCount} Travelers ({currentPlan.travelers})</span>
+                  <span style={{ textTransform: 'capitalize' }}>
+                    {(() => {
+                      const c = currentPlan.travelerCount || travelerCount;
+                      return `${c} ${c === 1 ? 'Traveler' : 'Travelers'} (${currentPlan.travelers})`;
+                    })()}
+                  </span>
                 </span>
               </div>
 
@@ -1133,39 +1416,34 @@ const TripPlanner = () => {
                 <p className="itinerary-summary">{currentPlan.summary}</p>
               )}
 
-              {/* Estimated Budget Cards (Independently Validated) */}
-              {currentPlan.estimatedCost && (
-                <div className="cost-grid">
-                  <div className="cost-card">
-                    <div className="cost-card-header">Total Estimated Cost</div>
-                    <div className="cost-card-val">
-                      {currentPlan.estimatedCost.currencySymbol || currSymbol}
-                      {currentPlan.estimatedCost.min?.toLocaleString('en-IN') || 0} - {currentPlan.estimatedCost.currencySymbol || currSymbol}{currentPlan.estimatedCost.max?.toLocaleString('en-IN') || 0} {currentPlan.estimatedCost.currency || currency}
-                    </div>
-                  </div>
-                  {currentPlan.estimatedCost.breakdown && (
-                    <>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Accommodation</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {currentPlan.estimatedCost.breakdown.stay}
-                        </div>
-                      </div>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Dining Style</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {currentPlan.estimatedCost.breakdown.food}
-                        </div>
-                      </div>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Transit Recommendation</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {currentPlan.estimatedCost.breakdown.transport}
-                        </div>
-                      </div>
-                    </>
-                  )}
+              {/* Estimated Budget Panel (Independently Validated) */}
+              {isRecalculatingBudget && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', color: '#38BDF8', fontSize: '0.85rem', fontWeight: 600 }} id="recalculating-budget-indicator">
+                  <div className="spinner-small"></div>
+                  <span>Recalculating budget...</span>
                 </div>
+              )}
+              {recalcError && (
+                <div className="alert alert-error" style={{ marginTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }} id="recalc-error-banner">
+                  <span>{recalcError}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: 'auto', padding: '0.3rem 0.75rem', fontSize: '0.78rem' }}
+                    onClick={() => triggerBudgetRecalculation(activePlanType === 'enhanced' ? 'enhanced' : 'strict', currentPlan)}
+                  >
+                    Retry Recalculation
+                  </button>
+                </div>
+              )}
+              {currentPlan.estimatedCost && (
+                <BudgetSummaryPanel
+                  estimatedCost={currentPlan.estimatedCost}
+                  maxBudget={dualPlanData.maxBudget ?? null}
+                  planType={activePlanType}
+                  isBudgetStale={isBudgetStale}
+                  fallbackCurrency={currency}
+                />
               )}
             </div>
 
@@ -1268,7 +1546,7 @@ const TripPlanner = () => {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                                   {act.estimatedCost && (
                                     <span className="cost-tag">
-                                      {act.estimatedCost}
+                                      {formatActivityCostLabel(act)}
                                     </span>
                                   )}
                                   <div className="activity-card-actions">
@@ -1325,7 +1603,8 @@ const TripPlanner = () => {
             checklist={dualPlanData?.packingChecklist || []}
             destination={currentPlan?.destination || destination}
             onUpdateChecklist={(updated) => {
-              if (dualPlanData) dualPlanData.packingChecklist = updated;
+              setDualPlanData((prev) => (prev ? { ...prev, packingChecklist: updated } : prev));
+              setIsSaved(false);
             }}
             onClose={() => setShowPackingModal(false)}
           />
@@ -1337,11 +1616,23 @@ const TripPlanner = () => {
             activity={editingActivityMeta.activity}
             dayNumber={editingActivityMeta.dayIdx + 1}
             isNew={editingActivityMeta.isNew}
+            currency={getCurrencyCode(currentPlan?.estimatedCost, currency)}
             onSave={handleSaveActivityModal}
             onClose={() => setEditingActivityMeta(null)}
           />
         )}
       </main>
+
+      {dualPlanData && currentPlan && (
+        <PrintableItinerary
+          plan={currentPlan}
+          planType={activePlanType}
+          country={dualPlanData.country}
+          maxBudget={dualPlanData.maxBudget ?? null}
+          weather={dualPlanData.weatherSnapshot}
+          packingChecklist={dualPlanData.packingChecklist || []}
+        />
+      )}
     </div>
   );
 };

@@ -1,4 +1,22 @@
+
+# Dependencies
 node_modules/
+
+# Environment variables
 .env
-*.log
+.env.*
+!.env.example
+
+# Build outputs
 dist/
+build/
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db

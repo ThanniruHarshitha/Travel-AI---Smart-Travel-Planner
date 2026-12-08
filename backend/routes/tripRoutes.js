@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   generateTrip,
   refineTrip,
+  recalculateBudget,
   saveTrip,
   updateTrip,
   getUserTrips,
@@ -16,6 +17,7 @@ router.use(protect);
 
 router.post('/generate', generateTrip);
 router.post('/refine', refineTrip);
+router.post('/recalculate-budget', recalculateBudget);
 
 router.route('/')
   .post(saveTrip)

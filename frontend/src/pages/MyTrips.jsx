@@ -5,6 +5,16 @@ import { fetchUserTripsAPI, deleteTripAPI, updateTripAPI } from '../services/api
 import ItineraryMap from '../components/ItineraryMap';
 import WeatherWidget from '../components/WeatherWidget';
 import PackingChecklist from '../components/PackingChecklist';
+import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
+import PrintableItinerary from '../components/PrintableItinerary';
+import {
+  formatCostRange,
+  formatCurrency,
+  formatActivityCost,
+  getCurrencyCode,
+  isValidFiniteNumber,
+  formatActivityCostLabel
+} from '../utils/budgetFormatters';
 import { 
   Compass, 
   MapPin, 
@@ -92,7 +102,8 @@ const MyTrips = () => {
     let text = `✈️ *TravelAI Saved Itinerary: ${selectedTrip.destination}*\n`;
     text += `🗓️ *Duration:* ${selectedTrip.duration} Days | 💰 *Tier:* ${selectedTrip.budget?.toUpperCase() || 'MODERATE'}\n`;
     if (selectedTrip.estimatedCost) {
-      text += `🏷️ *Estimated Total:* ${currSym}${selectedTrip.estimatedCost.min?.toLocaleString('en-IN') || 0} - ${currSym}${selectedTrip.estimatedCost.max?.toLocaleString('en-IN') || 0} (${selectedTrip.estimatedCost.currency || 'INR'})\n`;
+      const curr = getCurrencyCode(selectedTrip.estimatedCost);
+      text += `🏷️ *Estimated Total:* ${formatCostRange(selectedTrip.estimatedCost.min, selectedTrip.estimatedCost.max, curr)} (${curr})\n`;
     }
     if (selectedTrip.summary) {
       text += `\n*Overview:* ${selectedTrip.summary}\n`;
@@ -190,7 +201,7 @@ const MyTrips = () => {
       </nav>
 
       {/* Main Content */}
-      <main className="dashboard-main">
+      <main className="dashboard-main screen-only-view">
         {/* If viewing a selected trip detail */}
         {selectedTrip ? (
           <div className="itinerary-container">
@@ -273,9 +284,16 @@ const MyTrips = () => {
             )}
 
             <div className="itinerary-hero">
-              <h1 className="hero-title" style={{ fontSize: '2.4rem', marginBottom: '0.5rem' }}>
-                {selectedTrip.destination}
-              </h1>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <h1 className="hero-title" style={{ fontSize: '2.4rem', marginBottom: '0.5rem' }}>
+                  {selectedTrip.destination}{selectedTrip.country ? `, ${selectedTrip.country}` : ''}
+                </h1>
+                {selectedTrip.planType && (
+                  <span className={`badge ${selectedTrip.planType === 'enhanced' ? 'badge-upgrade' : 'badge-strict'}`} style={{ fontSize: '0.85rem', padding: '0.35rem 0.9rem' }}>
+                    {selectedTrip.planType === 'enhanced' ? '✨ Enhanced Travel Plan' : '🛡️ Primary Travel Plan'}
+                  </span>
+                )}
+              </div>
 
               <div className="itinerary-badges">
                 <span className="hero-pill">
@@ -288,7 +306,12 @@ const MyTrips = () => {
                 </span>
                 <span className="hero-pill">
                   <Users size={14} color="#F59E0B" />
-                  <span style={{ textTransform: 'capitalize' }}>{selectedTrip.travelerCount || 1} Travelers ({selectedTrip.travelers || 'solo'})</span>
+                  <span style={{ textTransform: 'capitalize' }}>
+                    {(() => {
+                      const c = selectedTrip.travelerCount || 1;
+                      return `${c} ${c === 1 ? 'Traveler' : 'Travelers'} (${selectedTrip.travelers || 'solo'})`;
+                    })()}
+                  </span>
                 </span>
                 {selectedTrip.generationSource && (
                   <span className="hero-pill" style={{ borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}>
@@ -307,36 +330,27 @@ const MyTrips = () => {
 
               {/* Estimated Cost Breakdown */}
               {selectedTrip.estimatedCost && (
-                <div className="cost-grid">
-                  <div className="cost-card">
-                    <div className="cost-card-header">Estimated Total Budget</div>
-                    <div className="cost-card-val">
-                      {selectedTrip.estimatedCost.currencySymbol || (selectedTrip.estimatedCost.currency === 'USD' ? '$' : '₹')}
-                      {selectedTrip.estimatedCost.min?.toLocaleString('en-IN') || 0} - {selectedTrip.estimatedCost.currencySymbol || (selectedTrip.estimatedCost.currency === 'USD' ? '$' : '₹')}{selectedTrip.estimatedCost.max?.toLocaleString('en-IN') || 0}
-                    </div>
+                <BudgetSummaryPanel
+                  estimatedCost={selectedTrip.estimatedCost}
+                  maxBudget={selectedTrip.maxBudget ?? null}
+                  planType={selectedTrip.planType || null}
+                />
+              )}
+
+              {/* Upgrade Details when Enhanced Plan was saved */}
+              {selectedTrip.planType === 'enhanced' && selectedTrip.upgradeDetails && (
+                <div className="budget-notes-box" style={{ marginTop: '0.75rem' }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: '#FBBF24', marginBottom: '0.25rem' }}>
+                    Enhanced Upgrade Summary
                   </div>
-                  {selectedTrip.estimatedCost.breakdown && (
-                    <>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Accommodation</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {selectedTrip.estimatedCost.breakdown.stay}
-                        </div>
-                      </div>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Dining Style</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {selectedTrip.estimatedCost.breakdown.food}
-                        </div>
-                      </div>
-                      <div className="cost-card">
-                        <div className="cost-card-header">Transit Recommendation</div>
-                        <div className="cost-card-val" style={{ fontSize: '0.85rem' }}>
-                          {selectedTrip.estimatedCost.breakdown.transport}
-                        </div>
-                      </div>
-                    </>
-                  )}
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                    {isValidFiniteNumber(selectedTrip.upgradeDetails.totalExtra)
+                      ? `Upgrade delta vs. strict plan: ${formatCurrency(selectedTrip.upgradeDetails.totalExtra, getCurrencyCode(selectedTrip.estimatedCost))}`
+                      : 'Upgrade delta unavailable'}
+                    {isValidFiniteNumber(selectedTrip.upgradeDetails.extraPerPerson)
+                      ? ` (${formatCurrency(selectedTrip.upgradeDetails.extraPerPerson, getCurrencyCode(selectedTrip.estimatedCost))}/person)`
+                      : ''}
+                  </div>
                 </div>
               )}
             </div>
@@ -423,7 +437,7 @@ const MyTrips = () => {
                                 </div>
                                 {act.estimatedCost && (
                                   <span className="cost-tag">
-                                    {act.estimatedCost}
+                                    {formatActivityCostLabel(act)}
                                   </span>
                                 )}
                               </div>
@@ -520,7 +534,7 @@ const MyTrips = () => {
             {!loading && trips.length > 0 && (
               <div className="trips-grid">
                 {trips.map((trip) => {
-                  const currSym = trip.estimatedCost?.currencySymbol || (trip.estimatedCost?.currency === 'USD' ? '$' : '₹');
+                  const currCode = getCurrencyCode(trip.estimatedCost);
                   return (
                     <div 
                       key={trip._id}
@@ -566,7 +580,7 @@ const MyTrips = () => {
                         <div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Estimated Cost</div>
                           <div className="saved-trip-price">
-                            {currSym}{trip.estimatedCost?.min?.toLocaleString('en-IN') || 0} - {currSym}{trip.estimatedCost?.max?.toLocaleString('en-IN') || 0}
+                            {formatCostRange(trip.estimatedCost?.min, trip.estimatedCost?.max, currCode, 'Unavailable')}
                           </div>
                         </div>
 
@@ -583,6 +597,19 @@ const MyTrips = () => {
           </div>
         )}
       </main>
+
+      {selectedTrip && (
+        <PrintableItinerary
+          plan={selectedTrip}
+          planType={selectedTrip.planType || 'strict'}
+          country={selectedTrip.country}
+          maxBudget={selectedTrip.maxBudget ?? null}
+          weather={selectedTrip.weatherSnapshot}
+          packingChecklist={selectedTrip.packingChecklist || []}
+          startDate={selectedTrip.startDate}
+          endDate={selectedTrip.endDate}
+        />
+      )}
     </div>
   );
 };

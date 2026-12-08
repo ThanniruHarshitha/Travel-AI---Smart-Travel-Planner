@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Edit3, Plus, X } from 'lucide-react';
+import { Edit3, Plus, X, AlertCircle } from 'lucide-react';
+import { validateActivityCostInput } from '../utils/budgetFormatters';
 
-const EditActivityModal = ({ activity = null, dayNumber = 1, isNew = false, onSave, onClose }) => {
+const EditActivityModal = ({ activity = null, dayNumber = 1, isNew = false, currency = 'INR', onSave, onClose }) => {
   const [formData, setFormData] = useState({
     time: activity?.time || 'Morning',
     title: activity?.title || '',
@@ -10,15 +11,22 @@ const EditActivityModal = ({ activity = null, dayNumber = 1, isNew = false, onSa
     estimatedCost: activity?.estimatedCost || 'Free',
     tips: activity?.tips || ''
   });
+  const [formError, setFormError] = useState('');
 
   const handleChange = (e) => {
+    setFormError('');
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!formData.title.trim() || !formData.description.trim()) {
-      alert('Please fill in title and description');
+      setFormError('Please fill in both activity title and description.');
+      return;
+    }
+    const costCheck = validateActivityCostInput(formData.estimatedCost, currency);
+    if (!costCheck.valid) {
+      setFormError(costCheck.message);
       return;
     }
     onSave(formData);
@@ -40,6 +48,12 @@ const EditActivityModal = ({ activity = null, dayNumber = 1, isNew = false, onSa
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '0.5rem' }}>
+          {formError && (
+            <div className="alert alert-error" style={{ margin: 0, fontSize: '0.83rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <AlertCircle size={16} />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="form-group" style={{ margin: 0 }}>
             <label className="form-label">Time Slot</label>
             <select

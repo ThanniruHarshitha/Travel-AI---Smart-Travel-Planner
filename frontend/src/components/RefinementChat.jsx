@@ -10,7 +10,7 @@ const suggestedPrompts = [
   "Make the itinerary kid- and family-friendly"
 ];
 
-const RefinementChat = ({ currentPlan, token, onRefineComplete, onClose }) => {
+const RefinementChat = ({ currentPlan, token, existingChecklist = null, weatherSnapshot = null, onRefineComplete, onClose }) => {
   const [instruction, setInstruction] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -30,7 +30,9 @@ const RefinementChat = ({ currentPlan, token, onRefineComplete, onClose }) => {
           instruction: query.trim(),
           destination: currentPlan.destination,
           currency: currentPlan.estimatedCost?.currency || 'INR',
-          maxBudget: currentPlan.maxBudget
+          maxBudget: currentPlan.maxBudget,
+          existingChecklist,
+          weatherSnapshot
         },
         token
       );
@@ -42,6 +44,8 @@ const RefinementChat = ({ currentPlan, token, onRefineComplete, onClose }) => {
             ...currentPlan,
             itinerary: response.data.itinerary,
             estimatedCost: response.data.estimatedCost || currentPlan.estimatedCost
+          }, {
+            packingChecklist: response.data.packingChecklist || null
           });
         }
         setInstruction('');

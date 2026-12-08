@@ -1,0 +1,183 @@
+import React from 'react';
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
+import {
+  formatCurrency,
+  formatCostRange,
+  getBudgetStatusInfo,
+  getCurrencyCode,
+  isValidFiniteNumber
+} from '../utils/budgetFormatters';
+
+const BudgetSummaryPanel = ({
+  estimatedCost,
+  maxBudget = null,
+  planType = null,
+  isBudgetStale = false,
+  fallbackCurrency = 'INR'
+}) => {
+  if (!estimatedCost) return null;
+
+  const curr = getCurrencyCode(estimatedCost, fallbackCurrency);
+  const statusInfo = getBudgetStatusInfo({ estimatedCost, maxBudget, planType, isBudgetStale });
+  const components = estimatedCost.components || null;
+  const breakdown = estimatedCost.breakdown || {};
+  const notes = Array.isArray(estimatedCost.optimizationNotes) ? estimatedCost.optimizationNotes : [];
+  const errors = Array.isArray(estimatedCost.costValidationErrors) ? estimatedCost.costValidationErrors : [];
+
+  const StatusIcon =
+    statusInfo.tone === 'success' ? CheckCircle2 :
+    statusInfo.tone === 'error' ? ShieldAlert :
+    statusInfo.tone === 'warning' ? AlertTriangle : Info;
+
+  const componentCards = [
+    { key: 'stay', label: 'Accommodation', numeric: components?.stay, text: breakdown.stay },
+    { key: 'food', label: 'Food & Dining', numeric: components?.food, text: breakdown.food },
+    { key: 'transport', label: 'Local Transport', numeric: components?.transport, text: breakdown.transport },
+    { key: 'activities', label: 'Activities', numeric: components?.activities, text: breakdown.activities },
+    { key: 'misc', label: 'Miscellaneous', numeric: components?.misc, text: breakdown.misc }
+  ];
+
+  return (
+    <div className="budget-summary-panel">
+      {/* Validation Status Banner */}
+      <div className={`budget-status-banner tone-${statusInfo.tone}`} id="budget-status-banner">
+        <StatusIcon size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{statusInfo.title}</div>
+          <div style={{ fontSize: '0.83rem', opacity: 0.92, marginTop: '0.15rem' }}>{statusInfo.message}</div>
+        </div>
+      </div>
+
+      {/* Primary Total & Per-Person Cards */}
+      <div className="cost-grid">
+        <div className="cost-card">
+          <div className="cost-card-header">Total Estimated Cost ({curr})</div>
+          <div className="cost-card-val" id="budget-total-val">
+            {formatCostRange(estimatedCost.min, estimatedCost.max, curr, 'Unavailable')}
+          </div>
+          {isValidFiniteNumber(maxBudget) && maxBudget > 0 && (
+            <div className="budget-component-sub">
+              Max Ceiling: {formatCurrency(maxBudget, curr)}
+              {isValidFiniteNumber(estimatedCost.max) && (
+                <>
+                  {' '}• {Math.round((estimatedCost.max / maxBudget) * 100)}% used
+                  {estimatedCost.max <= maxBudget && (
+                    <> • {formatCurrency(Math.max(maxBudget - estimatedCost.max, 0), curr)} remaining</>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {estimatedCost.preferredTier && (
+            <div className="budget-component-sub" style={{ marginTop: '0.2rem' }}>
+              Preferred Tier: <strong style={{ textTransform: 'capitalize' }}>{estimatedCost.preferredTier}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="cost-card">
+          <div className="cost-card-header">Per Person</div>
+          <div className="cost-card-val" id="budget-per-person-val">
+            {formatCurrency(estimatedCost.perPerson, curr, 'Unavailable')}
+          </div>
+          {isValidFiniteNumber(estimatedCost.budgetShortfall) && estimatedCost.budgetShortfall > 0 && (
+            <div className="budget-component-sub" style={{ color: '#FCA5A5' }}>
+              Shortfall: {formatCurrency(estimatedCost.budgetShortfall, curr)}
+            </div>
+          )}
+        </div>
+
+        {/* 5 Budget Components */}
+        {componentCards.map((item) => {
+          const hasNumericField = components && Object.prototype.hasOwnProperty.call(components, item.key);
+          const displayValue = hasNumericField
+            ? formatCurrency(item.numeric, curr, 'Unavailable')
+            : (item.text || 'Unavailable');
+          return (
+            <div className="cost-card" key={item.key}>
+              <div className="cost-card-header">{item.label}</div>
+              <div className="cost-card-val" style={{ fontSize: hasNumericField ? '1rem' : '0.85rem' }}>
+                {displayValue}
+              </div>
+              {hasNumericField && item.text && (
+                <div className="budget-component-sub">{item.text}</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Optimization Notes */}
+      {notes.length > 0 && (
+        <div className="budget-notes-box" id="budget-optimization-notes">
+          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem', color: '#FDE68A' }}>
+            Budget & Optimization Notes
+          </div>
+          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            {notes.map((note, idx) => (
+              <li key={idx} style={{ marginBottom: '0.2rem' }}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Effective Service Choices & Budget-Driven Compromises */}
+      {estimatedCost.effectiveChoices && (
+        <div className="budget-notes-box" id="budget-effective-choices">
+          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.3rem' }}>
+            Effective Service Choices {estimatedCost.preferredTier ? `(Preferred: ${estimatedCost.preferredTier})` : ''}
+          </div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Transport: <strong>{estimatedCost.effectiveChoices.transport}</strong>
+          </div>
+          {Array.isArray(estimatedCost.compromises) && estimatedCost.compromises.length > 0 && (
+            <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem', color: '#FDE68A' }}>
+              {estimatedCost.compromises.map((c, idx) => (
+                <li key={idx}>{c}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Currency / Activity Cost Validation Errors */}
+      {errors.length > 0 && (
+        <div className="budget-errors-box" id="budget-validation-errors">
+          <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.4rem', color: '#FCA5A5' }}>
+            Activity Cost Validation Errors ({errors.length})
+          </div>
+          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: '#FECACA' }}>
+            {errors.map((err, idx) => (
+              <li key={idx} style={{ marginBottom: '0.25rem' }}>
+                <strong>Day {err.day ?? '?'}</strong>
+                {err.time ? ` (${err.time})` : ''} — {err.title || 'Activity'}:{' '}
+                <code>{String(err.originalCost ?? 'N/A')}</code> ({err.message})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {/* Actionable suggestions when budget is exceeded */}
+      {(estimatedCost.validationStatus === 'exceeds_budget_infeasible' ||
+        estimatedCost.validationStatus === 'exceeds_budget_ceiling') && (
+        <div className="budget-notes-box" id="budget-exceeded-suggestions">
+          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.3rem', color: '#FCA5A5' }}>
+            Suggested Ways to Fit Your Budget
+          </div>
+          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            <li>Use <strong>Refine Trip</strong> to swap paid activities for lower-cost or free sights.</li>
+            <li>Use <strong>Adjust Parameters</strong> to shorten trip duration or switch to a lower budget tier.</li>
+            <li>Consider lower-cost accommodation, local dining, or shared public transport options.</li>
+          </ul>
+        </div>
+      )}
+
+      {/* AI & Price Verification Disclaimer */}
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+        Note: AI-generated recommendations, attraction details, and estimated prices are for planning guidance only and require independent verification.
+      </div>
+    </div>
+  );
+};
+
+export default BudgetSummaryPanel;

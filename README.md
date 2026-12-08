@@ -1,231 +1,284 @@
-# TravelAI — Smart Travel Planner
-> **4th-Year CSE Major Project (Stage-I)**  
-> **Institution:** CVR College of Engineering  
-> **Domain:** Artificial Intelligence, Web Systems, Intelligent Information Retrieval  
+# TravelAI – AI-Powered Smart Travel Planner
 
-TravelAI is an AI-powered end-to-end travel itinerary planning system that pairs generative intelligence with real-time web grounding, independent mathematical budget validation, interactive maps, weather forecasting, and smart packing utilities.
+TravelAI is a full-stack, budget-constrained smart travel planning web application built with React, Vite, Node.js, Express.js, MongoDB Atlas, and the Groq API. It combines LLM-based itinerary synthesis with deterministic expense allocation, minimum budget feasibility analysis, and independent post-generation budget validation so users receive practical, day-wise travel plans tailored to their destination, duration, traveler count, interests, and maximum budget ceiling.
 
 ---
 
-## 1. System Architecture & Flow
+## Problem Statement
 
-```
-                      +---------------------------------------+
-                      |       USER REQUIREMENTS               |
-                      |   (Natural Language / Wizard Form)    |
-                      +-------------------+-------------------+
-                                          |
-                                          v
-                      +---------------------------------------+
-                      |        INPUT VALIDATION &             |
-                      |     DESTINATION NORMALIZATION         |
-                      +-------------------+-------------------+
-                                          |
-                                          v
-                      +---------------------------------------+
-                      |       PARALLEL SERVICES DISPATCH      |
-                      |  - Weather & Radar Climatology        |
-                      |  - Dynamic Smart Packing Checklist    |
-                      |  - Geocoding & Activity Coordinates   |
-                      +-------------------+-------------------+
-                                          |
-                                          v
-                      +---------------------------------------+
-                      |     AI PLANNING & GROUNDING           |
-                      |  Priority 1: Gemini + Search Tool     |
-                      |  Priority 2: Gemini Standard          |
-                      |  Priority 3: Procedural Dual Engine   |
-                      +-------------------+-------------------+
-                                          |
-                                          v
-                      +---------------------------------------+
-                      |    INDEPENDENT BUDGET VALIDATION      |
-                      |  Accommodation + Food + Transit       |
-                      |  + Activities + Buffer = Total Cost   |
-                      |  * Backend Enforces User Ceiling *    |
-                      +-------------------+-------------------+
-                                          |
-                                          v
-                      +---------------------------------------+
-                      |       FINAL DUAL-TIER ITINERARY       |
-                      |   [ Strict Plan ] vs [ Enhanced Plan ]|
-                      +-------------------+-------------------+
-                                          |
-                     +--------------------+--------------------+
-                     |                    |                    |
-                     v                    v                    v
-              [ Save to MongoDB ]  [ WhatsApp Share ]  [ Print / PDF Export ]
-```
+Conventional travel planning suffers from several practical limitations:
+- **Time-consuming manual research** across fragmented blogs, maps, weather forecasts, and booking sites.
+- **Difficulty maintaining a maximum travel budget** when accommodation, food, local transport, and sightseeing are planned separately.
+- **Generic itinerary recommendations** that ignore traveler group size, weather conditions, or budget constraints.
+- **Lack of coordination** between day-wise itineraries, weather advisories, expense breakdowns, and packing checklists.
+- **Unreliable cost estimates** from unconstrained LLM-generated itineraries that frequently hallucinate prices or exceed user budgets.
+
+TravelAI addresses these gaps by separating creative itinerary generation (LLM) from authoritative financial calculation (deterministic backend service).
 
 ---
 
-## 2. Technology Stack
+## Key Features
 
-### Frontend
-- **Framework:** React 19 (`19.2.8`) with Vite (`8.2.0`)
-- **Routing:** React Router DOM v7 (`7.18.2`) with custom protected & public route guards
-- **Interactive Maps:** Leaflet with CartoDB Voyager tiles (100% free, zero external keys needed)
-- **Icons:** Lucide React (`lucide-react`)
-- **State Management:** React Context API (`AuthContext` with persistent session tokens)
-- **Styling:** Vanilla CSS with custom glassmorphism design tokens, dark themes, and print media queries
-
-### Backend
-- **Runtime:** Node.js (`v22.14.0`) with Express.js (`4.21.0`)
-- **Database:** MongoDB Atlas with Mongoose (`8.6.0`)
-- **Authentication:** Stateless JWT (`jsonwebtoken 9.0.2`) with `bcryptjs` password hashing
-- **Generative AI:** `@google/genai` (`^2.23.0`) targeting `gemini-2.5-flash` with Google Search grounding
-- **Weather Assistant:** OpenWeatherMap API with automatic seasonal climatology fallback
-- **Budget Engine:** Programmatic mathematical validation & budget optimizer
-
----
-
-## 3. Key Modules & Implementations
-
-### Module 1: Plan My Trip (Real-time AI Engine)
-- **Dual-Budget Synthesis:**
-  - **Strict Budget Plan:** Mathematically constrained to stay strictly under the user's defined ceiling. Focuses on hostels/homestays, local dhabas/thalis, and public/shared transit.
-  - **Enhanced Upgrade Plan:** Recomputes upgraded comfort (3-4 star boutique stays, private AC cabs, guided tours, chef dining).
-- **Google Search Grounding:**
-  - Queries Google Search live to verify landmark operating hours, seasonal conditions, and current advice.
-  - Returns grounding citations with clickable source links.
-- **Failover Priority Chain:**
-  1. `ai-grounded`: Gemini 2.5 Flash + Google Search Grounding tool
-  2. `ai-standard`: Gemini 2.5 Flash without search tool
-  3. `procedural-fallback`: Curated procedural knowledge base
-
-### Module 2: Explore Destinations & Circuits
-- Curated circuits (Golden Triangle, South India Temple Trail, Himalayan Thrills, Goan Coast) and top travel destinations with pre-fill action hooks into the planner.
-
-### Module 3: Budget Planner & Estimator
-- Interactive budget slider (₹2,000 to ₹50,000+) categorizing travel into Backpacker, Explorer, Leisure, and Royal Luxury tiers.
-
-### Module 4: Weather & Travel Assistant
-- Destination-specific weather radar with temperatures, conditions, precipitation probability, travel advisories, and clothing packing suggestions.
-
-### Module 5: Smart Packing Checklist
-- Dynamically generates categorized checklists (Documents, Clothing, Toiletries, Electronics, Gear) customized by weather, destination type, duration, and interests.
-- Features category filters, progress bar, add item, delete item, and toggle completed.
-
-### Module 6: Interactive Activity Map
-- Visualizes daily Morning, Afternoon, and Evening activities with colored pins.
-- Clicking any pin displays activity details, location, cost, and tips.
-
-### Module 7: Itinerary Customization & AI Refinement
-- **Conversational Refinement ("Refine My Trip"):** Users can type *"Make Day 2 less tiring"*, *"Reduce budget"*, or *"Add adventure"* to update the schedule.
-- **Inline Activity Editor:** Add, edit, or remove activities with live budget recalculation.
+- **User Registration & Authentication**: JWT-based signup, login, and protected user profile routes (`bcryptjs` password hashing).
+- **Personalized Dashboard**: Quick access to trip planning, saved trips, and account overview.
+- **AI-Powered Itinerary Generation**: Generates day-wise Morning/Afternoon/Evening schedules tailored to destination, duration (1–14 days), traveler count, interests, and budget tier (`budget`, `moderate`, `luxury`).
+- **INR & USD Currency Support**: Explicit currency validation (`₹`/`INR`/`Rs` and `$`/`USD`/`US$`) preventing silent currency mismatches.
+- **Minimum Budget Feasibility Analysis**: Pre-generation floor-cost check (`analyzeBudgetFeasibility`) that rejects infeasible budgets before calling the LLM and provides minimum supported cost and parameter adjustment suggestions.
+- **Balanced Adaptive Expense Allocation**: Multi-criteria candidate-combination scoring (`allocateAdaptiveBudget`) across accommodation, food, and transport tiers to preserve comfort and sightseeing allowance within `maxBudget`.
+- **Budget-Constrained Primary Plan & Selective Enhanced Plan**: Primary plan enforces `total <= maxBudget`; enhanced plan targets selective ~25–50% service improvements (`allocateSelectiveEnhancedBudget`) without being artificially capped by the primary ceiling.
+- **Independent Deterministic Budget Validation**: Server-side calculation (`validateAndOptimizeBudget`, `calculateBudgetOnly`) prevents client-side total tampering and avoids double-counting ordinary meals/transit.
+- **Budget Utilization, Compromises & Failure Handling**: Displays utilization percentage, remaining budget, effective service choices, budget-driven compromises, infeasible-budget panels, and construction-failure panels.
+- **Procedural Itinerary Fallback**: Deterministic fallback (`synthesizeItinerary`) when Groq is unavailable or when an AI-generated primary plan exceeds `maxBudget`.
+- **Manual Activity Editing & Automatic Recalculation**: Add, edit, or delete activities while preserving user-entered prices and triggering `/api/trips/recalculate-budget`.
+- **Natural-Language Itinerary Refinement**: Conversational refinement (`refineTripPlan`) that respects `maxBudget` on primary plans and preserves independent assumptions on enhanced plans.
+- **Live Weather & Packing Checklist**: OpenWeatherMap current/forecast integration with seasonal fallback (`weatherService.js`) and weather/activity-aware packing checklist (`packingService.js`).
+- **Interactive Map**: Leaflet + OpenStreetMap standard tiles (`ItineraryMap.jsx`) with approximate coordinate markers and no external map API key required.
+- **Saved Trip Management, Sharing & PDF Export**: MongoDB Atlas persistence (`MyTrips.jsx`), WhatsApp sharing, and dedicated print-friendly PDF export (`PrintableItinerary.jsx`).
 
 ---
 
-## 4. Environment Variables
+## Technology Stack
 
-Create `.env` inside the `backend/` directory:
+| Layer | Technology | Version / Details |
+|---|---|---|
+| Frontend | React, Vite, CSS | `react@^19.2.8`, `vite@^8.2.0`, `react-router-dom@^7.18.2`, `lucide-react@^1.31.0` |
+| Backend | Node.js, Express.js | `express@^4.21.0`, `cors@^2.8.5`, `dotenv@^16.4.5` |
+| Database | MongoDB Atlas, Mongoose | `mongoose@^8.6.0` |
+| Authentication | JWT, bcryptjs | `jsonwebtoken@^9.0.2`, `bcryptjs@^2.4.3` |
+| AI Inference | Groq SDK | `groq-sdk@^1.6.0` (Primary: `openai/gpt-oss-120b`, Retry: `openai/gpt-oss-20b`) |
+| Weather | OpenWeatherMap API | Current weather & 5-day forecast with seasonal fallback |
+| Maps | Leaflet, OpenStreetMap | `leaflet@^1.9.4` (keyless OpenStreetMap standard tiles) |
+| Budget Optimization | Deterministic Backend Service | Candidate-combination enumeration & multi-criteria scoring (`budgetService.js`) |
+| Fallback | Procedural Synthesis | Deterministic itinerary generator (`synthesizeItinerary`) |
+| Document Export | Printable React Component | `PrintableItinerary.jsx` + browser print-to-PDF |
 
-```env
-PORT=5000
-MONGODB_URI=mongodb+srv://<username>:<password>@cluster.mongodb.net/travelai?retryWrites=true&w=majority
-JWT_SECRET=supersecretkey_travelai_2026
+---
 
-# Google Gemini API Key (Required for live Gemini AI generation & Google Search Grounding)
-# Free API key at: https://aistudio.google.com/
-GEMINI_API_KEY=your_gemini_api_key_here
+## System Architecture
 
-# Optional: OpenWeatherMap API Key
-# Free API key at: https://openweathermap.org/api
-WEATHER_API_KEY=your_openweather_api_key_here
+```mermaid
+flowchart LR
+  UI[React Frontend\nTripPlanner / MyTrips / PrintableItinerary] -->|REST + JWT| API[Express REST API\nserver.js]
+  API --> AUTH[Auth Middleware\nauthMiddleware.js]
+  API --> TC[Trip Controller\ntripController.js]
+  TC --> BS[Budget Service\nbudgetService.js]
+  TC --> AIS[AI Service\naiService.js]
+  AIS --> BS
+  AIS --> WS[Weather Service\nweatherService.js]
+  AIS --> PS[Packing Service\npackingService.js]
+  AIS --> GEO[Geo Utils\ngeoUtils.js]
+  AIS -->|SDK| GROQ[Groq API\nopenai/gpt-oss-120b]
+  WS -->|HTTPS| OWM[OpenWeatherMap API]
+  TC -->|Mongoose| DB[(MongoDB Atlas)]
+  UI -->|Tiles| OSM[Leaflet + OpenStreetMap]
 ```
 
-> **Note:** If `GEMINI_API_KEY` is not provided, the platform automatically switches to the built-in procedural synthesis engine.
+---
+
+## How TravelAI Works
+
+1. User enters destination, duration, traveler count, interests, currency (`INR`/`USD`), preferred tier (`budget`/`moderate`/`luxury`), and optional `maxBudget`.
+2. Backend validates input and runs `analyzeBudgetFeasibility()` against `MIN_FLOOR_RATES`.
+3. Infeasible requests (`maxBudget < minimumFeasibleCost`) are rejected before calling Groq, returning `infeasible: true` with `minimumFeasibleCost`, `shortfall`, and `adjustmentSuggestions`.
+4. For feasible requests, `allocateAdaptiveBudget()` evaluates all `(stay, food, transport)` tier combinations at or below `preferredTier`, selects the highest-scoring balanced allocation, and computes `remainingActivityAllowance`.
+5. `getDestinationWeather()` fetches live/forecast weather (or seasonal fallback), and `generatePackingChecklist()` builds a weather- and activity-aware packing list.
+6. Groq (`openai/gpt-oss-120b`, with `openai/gpt-oss-20b` retry) generates the primary itinerary using the authoritative expense allocation.
+7. Backend independently validates the primary itinerary via `validateAndOptimizeBudget()`. If it exceeds `maxBudget`, TravelAI engages `synthesizeItinerary()` (procedural fallback); if no compliant plan can be constructed, it returns `constructionFailed: true`.
+8. `allocateSelectiveEnhancedBudget()` computes a selective upgrade (~25–50% soft target above the validated primary total) and passes those service choices and `enhancedActivityAllowance` into Stage 2 before Groq generates the enhanced itinerary.
+9. The user can refine via chat, manually edit activities (triggering automatic recalculation), save to MongoDB Atlas, share via WhatsApp, or export a print-friendly PDF.
 
 ---
 
-## 5. Installation & Setup
+## Budget Optimization Approach
+
+- **Minimum Supported Expenses (`MIN_FLOOR_RATES`)**: INR (`₹600`/room/night stay, `₹350`/person/day food, `₹250`/group/day transport, `5%` misc); USD (`$20`, `$12`, `$8`, `5%`).
+- **Candidate Combination Scoring**: Enumerates all `(stay, food, transport)` combinations in `['luxury', 'moderate', 'budget', 'floor']` at or below `preferredTier`, rejects any exceeding `maxBudget`, and scores by preferred-tier proximity, transport balance, and meaningful `remainingActivityAllowance`.
+- **Independent Validation & No Double-Counting**: `calculateActivitiesTotal()` parses activity costs, flags currency mismatches, and excludes ordinary daily meals/local transit already covered by food/transport allowances.
+- **Selective Enhanced Allocation**: Enumerates upgrade combinations starting from the primary plan's effective tiers, targeting ~25–50% above `primaryTotal` as a soft planning target.
+- **Manual Edit Preservation**: `calculateBudgetOnly()` preserves user-entered activity prices and reports `exceeds_budget_ceiling` if `maxBudget` is exceeded.
+
+---
+
+## Project Directory Structure
+
+```text
+TravelAI/
+├── .gitignore
+├── README.md
+- `TravelAI_Complete_Project_Audit.txt` (authoritative technical audit; `TravelAI_Complete_Project_Audit.pdf` is from an earlier stage unless regenerated)
+├── backend/
+│   ├── .env.example
+│   ├── package.json
+│   ├── server.js
+│   ├── config/
+│   ├── controllers/
+│   │   ├── authController.js
+│   │   └── tripController.js
+│   ├── middleware/
+│   │   └── authMiddleware.js
+│   ├── models/
+│   │   ├── Trip.js
+│   │   └── User.js
+│   ├── routes/
+│   │   ├── authRoutes.js
+│   │   └── tripRoutes.js
+│   ├── services/
+│   │   ├── aiService.js
+│   │   ├── budgetService.js
+│   │   ├── packingService.js
+│   │   └── weatherService.js
+│   └── utils/
+│       └── geoUtils.js
+└── frontend/
+    ├── .env.example
+    ├── package.json
+    ├── vite.config.js
+    └── src/
+        ├── components/
+        │   ├── BudgetSummaryPanel.jsx
+        │   ├── EditActivityModal.jsx
+        │   ├── ItineraryMap.jsx
+        │   ├── PackingChecklist.jsx
+        │   ├── PrintableItinerary.jsx
+        │   ├── RefinementChat.jsx
+        │   └── WeatherWidget.jsx
+        ├── context/
+        ├── pages/
+        │   ├── Dashboard.jsx
+        │   ├── Login.jsx
+        │   ├── MyTrips.jsx
+        │   ├── Register.jsx
+        │   └── TripPlanner.jsx
+        ├── services/
+        │   └── api.js
+        └── utils/
+            └── budgetFormatters.js
+```
+
+---
+
+## Installation and Setup
 
 ### Prerequisites
-- Node.js v18 or higher (v22 recommended)
-- MongoDB instance (MongoDB Atlas Cloud or local `mongodb://127.0.0.1:27017/travelai`)
+- Node.js (v20.19+ or v22.12+ recommended for Vite 8)
+- MongoDB Atlas cluster
+- Groq API key
+- OpenWeatherMap API key (optional; falls back to seasonal estimates if omitted)
 
-### Backend Setup
+### 1. Clone and Install Dependencies
 ```bash
+git clone <your-repository-url>
+cd TravelAI
+
 cd backend
 npm install
-npm start
-```
-*Backend runs on `http://localhost:5000`.*
 
-### Frontend Setup
-```bash
-cd frontend
+cd ../frontend
 npm install
+```
+
+### 2. Configure Environment Variables
+Create `backend/.env` from `backend/.env.example`:
+```env
+PORT=5000
+MONGODB_URI=your_mongodb_atlas_connection_string
+JWT_SECRET=your_jwt_secret
+GROQ_API_KEY=your_groq_api_key
+AI_MODEL=openai/gpt-oss-120b
+WEATHER_API_KEY=your_openweathermap_api_key
+CORS_ORIGIN=http://localhost:5173
+```
+- **Required**: `MONGODB_URI`, `JWT_SECRET`, `GROQ_API_KEY`
+- **Optional**: `PORT` (default `5000`), `AI_MODEL` (default `openai/gpt-oss-120b`), `WEATHER_API_KEY`, `CORS_ORIGIN`
+
+Create `frontend/.env` from `frontend/.env.example`:
+```env
+VITE_API_BASE_URL=http://localhost:5000/api
+```
+> Note: Leaflet uses keyless OpenStreetMap standard tiles, so no map API key is required.
+
+### 3. Run Locally & Build
+```bash
+# Terminal 1 (Backend - http://localhost:5000)
+cd backend
 npm run dev
-```
-*Frontend runs on `http://localhost:5173`.*
 
----
+# Terminal 2 (Frontend - http://localhost:5173)
+cd frontend
+npm run dev
 
-## 6. API Endpoints Reference
-
-| Method | Endpoint | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Register new user account |
-| `POST` | `/api/auth/login` | Public | Authenticate user & get JWT token |
-| `GET` | `/api/auth/me` | Protected | Get authenticated user profile |
-| `POST` | `/api/trips/generate` | Protected | Generate dual-budget trip plan (Gemini + Grounding) |
-| `POST` | `/api/trips/refine` | Protected | Refine itinerary with natural language prompt |
-| `POST` | `/api/trips` | Protected | Save trip itinerary to user's collection |
-| `GET` | `/api/trips` | Protected | Fetch all saved trips for authenticated user |
-| `GET` | `/api/trips/:id` | Protected | Fetch specific saved trip details |
-| `PUT` | `/api/trips/:id` | Protected | Update saved trip (checklist, activities, summary) |
-| `DELETE` | `/api/trips/:id` | Protected | Delete a saved trip |
-| `GET` | `/api/weather` | Public | Get weather and climatology for destination |
-
----
-
-## 7. Testing Instructions
-
-Run the automated test suite against the backend:
-
-```bash
-cd backend
-node -e "
-const { generateTripPlan, refineTripPlan } = require('./services/aiService');
-const { getDestinationWeather } = require('./services/weatherService');
-
-async function test() {
-  console.log('Testing Weather Service...');
-  const weather = await getDestinationWeather('Manali');
-  console.log('Weather result:', weather.temp, weather.condition);
-
-  console.log('Testing Trip Generation & Budget Validation...');
-  const plan = await generateTripPlan({
-    destination: 'Manali',
-    duration: 4,
-    budget: 'budget',
-    travelers: 'family',
-    travelerCount: 4,
-    maxBudget: 25000
-  });
-  console.log('Generation Source:', plan.generationSource);
-  console.log('Strict Plan Max Cost:', plan.strictPlan.estimatedCost.max, '(Ceiling: 25000)');
-  console.log('Budget Validated:', plan.strictPlan.estimatedCost.isBudgetValidated);
-}
-test();
-"
+# Production Frontend Build
+cd frontend
+npm run build
 ```
 
 ---
 
-## 8. Academic Project Viva & Review Guide
+## API Endpoints
 
-### Q1: Why is generative AI alone insufficient for travel planning?
-**Answer:** Pre-trained LLMs suffer from knowledge cutoffs, hallucinate prices, and fail at mathematical additions. TravelAI addresses this by combining **Gemini 2.5 Flash** with **Google Search Grounding** for live travel facts and an **independent backend mathematical budget validation service** to enforce financial ceilings.
+| Method | Endpoint | Purpose | Auth Required |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Register a new user | No |
+| `POST` | `/api/auth/login` | Authenticate user and issue JWT | No |
+| `GET` | `/api/auth/me` | Get authenticated user profile | Yes (JWT) |
+| `POST` | `/api/trips/generate` | Generate primary & selective enhanced plans | Yes (JWT) |
+| `POST` | `/api/trips/refine` | Natural-language itinerary refinement | Yes (JWT) |
+| `POST` | `/api/trips/recalculate-budget` | Deterministic budget recalculation | Yes (JWT) |
+| `POST` | `/api/trips` | Save itinerary to MongoDB Atlas | Yes (JWT) |
+| `GET` | `/api/trips` | List user's saved trips | Yes (JWT) |
+| `GET` | `/api/trips/:id` | Get a saved trip by ID | Yes (JWT) |
+| `PUT` | `/api/trips/:id` | Update a saved trip | Yes (JWT) |
+| `DELETE` | `/api/trips/:id` | Delete a saved trip | Yes (JWT) |
 
-### Q2: How does the Dual-Engine planning architecture work?
-**Answer:** The system creates two plans simultaneously:
-1. **Strict Budget Plan:** Guarantees total expenditure <= user budget limit by selecting affordable stays, local eateries, and transit.
-2. **Enhanced Plan:** Calculates realistic comfort upgrades (3-4 star boutique stays, private AC cabs, guided entries) showing the user the exact per-person incremental value.
+---
 
-### Q3: How does the system handle API rate limits or failures?
-**Answer:** The service implements a multi-tier fallback hierarchy:
-- Primary: Gemini with Google Search Grounding
-- Secondary: Gemini standard (without tool call)
-- Tertiary: In-memory Procedural Fallback Engine with curated destination knowledge for zero downtime.
+## Application Screenshots
+
+> *Note: No screenshot image files are currently stored in the repository. Screenshots for Login/Register, Dashboard, Trip Planner, Primary/Enhanced Comparison, Budget Breakdown, Infeasible-Budget Panel, Weather Widget, Interactive Map, Packing Checklist, Refinement Chat, My Trips, and Printable Itinerary can be added under `docs/screenshots/`.*
+
+---
+
+## Testing and Validation
+
+Observed results from the final acceptance regression suite (live Groq `openai/gpt-oss-120b`, OpenWeatherMap, and MongoDB Atlas):
+
+| Destination | Duration | Travelers | Maximum Budget | Primary Total | Enhanced Total |
+|---|---|---|---:|---:|---:|
+| Manali | 4 days | 4 | ₹50,000 | ₹44,415 | ₹60,966 |
+| Tirupati | 3 days | 2 | ₹15,000 | ₹12,936 | ₹20,983 |
+| Varanasi | 3 days | 1 | ₹15,000 | ₹14,385 | ₹19,656 |
+
+Additional verified checks:
+- **Infeasible-budget rejection**: Manali 4d, 4p, `₹500` rejected pre-generation (`infeasible: true`, `minFeasible: ₹10,710`).
+- **Procedural fallback**: Jaipur 3d, 2p, `₹20,000` generated at `₹19,163 <= ₹20,000`.
+- **Manual activity preservation**: Adding a `₹30,000` activity preserves the user price and flags `isBudgetFeasible: false`.
+- **MongoDB Atlas persistence**: Primary and enhanced Manali plans saved and retrieved with identical totals and components.
+- **Frontend production build**: `npm run build` succeeded (`vite build`).
+
+*Note: These are observed test runs, not guaranteed outputs for every future LLM generation.*
+
+---
+
+## Known Limitations
+
+- Expense figures are planning estimates based on predefined tier rates, not live booking or admission prices.
+- Map coordinates use static city centers with synthetic offsets rather than verified attraction geocoding, and no route optimization is performed.
+- OpenWeatherMap free-tier forecasts cover up to 5 days; longer or far-future trips use seasonal estimates.
+- AI-generated recommendations require independent verification.
+- The enhanced plan's 25–50% target is indicative rather than a hard cap.
+- No flight/hotel booking or payment integration is included.
+
+---
+
+## Future Scope
+
+- Destination-specific travel price datasets and live accommodation/transport pricing APIs.
+- Real-world attraction geocoding and route optimization.
+- Additional currencies and regional cost models.
+- Formal large-scale experimental evaluation.
+
+---
+
+## Academic Project Information
+
+TravelAI was developed as a final-year **B.Tech Computer Science and Engineering** major project.

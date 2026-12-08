@@ -1,8 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Briefcase, Check, Plus, Trash2, RotateCcw, X } from 'lucide-react';
 
 const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Goa', onClose }) => {
   const [items, setItems] = useState(checklist);
+
+  useEffect(() => {
+    setItems(Array.isArray(checklist) ? checklist : []);
+  }, [checklist]);
   const [activeCategory, setActiveCategory] = useState('All');
   const [customInput, setCustomInput] = useState('');
   const [customCat, setCustomCat] = useState('Essentials');

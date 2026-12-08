@@ -396,6 +396,21 @@ function formatCost(amount, currency = 'INR') {
 }
 
 /**
+ * Determines whether an activity represents an ordinary meal or ordinary local transport
+ * already covered by the daily food/transport allowance (to prevent double-counting).
+ */
+function isOrdinaryFoodOrTransport(act) {
+  const text = `${act?.title || ''} ${act?.description || ''}`.toLowerCase();
+  const isPremiumException = /\b(cruise|yacht|safari|helicopter|cable car|ropeway|tasting|cooking class|food walk|ferry|boat)\b/i.test(text);
+  if (isPremiumException) return false;
+  const isOrdinaryMeal = /\b(breakfast|lunch|dinner|thali|dhaba|street food|cafe|restaurant|meal)\b/i.test(text) &&
+    !/\b(temple|fort|palace|museum|park|beach|waterfall|trek|market|bazaar)\b/i.test(text);
+  const isOrdinaryTransit = /\b(auto-?rickshaw|local bus|state bus|metro|cab transfer|taxi transfer|airport transfer|commute)\b/i.test(text) &&
+    !/\b(temple|fort|palace|museum|park|beach|waterfall|trek|market|bazaar)\b/i.test(text);
+  return isOrdinaryMeal || isOrdinaryTransit;
+}
+
+/**
  * Computes total activity cost and collects per-activity currency/format validation errors.
  */
 function calculateActivitiesTotal(itinerary, currCode, count) {
@@ -434,7 +449,7 @@ function calculateActivitiesTotal(itinerary, currCode, count) {
             errorType: parsed.errorType,
             message: parsed.errorMessage
           });
-        } else {
+        } else if (!isOrdinaryFoodOrTransport(act)) {
           total += parsed.amount * (act?.isPerPerson ? count : 1);
         }
       });
@@ -446,6 +461,414 @@ function calculateActivitiesTotal(itinerary, currCode, count) {
     hasCurrencyMismatch,
     hasInvalidCosts,
     errors
+  };
+}
+
+const MIN_FLOOR_RATES = {
+  INR: {
+    stayPerRoomNight: 600,
+    foodPerPersonDay: 350,
+    transportPerGroupDay: 250,
+    miscBufferRatio: 0.05
+  },
+  USD: {
+    stayPerRoomNight: 20,
+    foodPerPersonDay: 12,
+    transportPerGroupDay: 8,
+    miscBufferRatio: 0.05
+  }
+};
+
+function getTierRatesForComponent(currCode, tierName) {
+  if (tierName === 'floor') {
+    return MIN_FLOOR_RATES[currCode];
+  }
+  return TIER_RATES[currCode][tierName] || TIER_RATES[currCode].moderate;
+}
+
+function getServiceLabel(component, tierName) {
+  const labels = {
+    stay: {
+      luxury: '5-Star Resort / Heritage Palace',
+      moderate: '3-Star Boutique / Haveli',
+      budget: 'Hostel / Homestay',
+      floor: 'Essential Budget Guesthouse / Hostel'
+    },
+    food: {
+      luxury: 'Fine Dining & Curations',
+      moderate: 'Regional Cafes & Bistros',
+      budget: 'Local Dhabas & Street Food',
+      floor: 'Essential Local Eateries'
+    },
+    transport: {
+      luxury: 'Private AC Chauffeur',
+      moderate: 'Private Cabs / Scooter Rental',
+      budget: 'Metro / Shared Autos / Buses',
+      floor: 'Public Transit / Shared Autos'
+    }
+  };
+  return labels[component]?.[tierName] || labels[component]?.moderate || tierName;
+}
+
+/**
+ * Pre-generation minimum feasible cost analysis.
+ * Computes the deterministic floor cost for destination-agnostic baseline rates
+ * (stay + food + transport + minimum misc buffer, assuming free activities).
+ */
+function analyzeBudgetFeasibility({
+  preferredTier = 'moderate',
+  maxBudget = null,
+  travelerCount = 1,
+  duration = 3,
+  currency = 'INR'
+}) {
+  const currCode = currency === 'USD' ? 'USD' : 'INR';
+  const normalizedTier = TIER_RATES[currCode][preferredTier] ? preferredTier : 'moderate';
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const days = Math.max(parseInt(duration, 10) || 1, 1);
+  const nights = Math.max(days - 1, 1);
+  const roomsNeeded = Math.ceil(count / 2);
+
+  const floor = MIN_FLOOR_RATES[currCode];
+  const minStay = Math.round(floor.stayPerRoomNight * roomsNeeded * nights);
+  const minFood = Math.round(floor.foodPerPersonDay * count * days);
+  const minTransport = Math.round(floor.transportPerGroupDay * days);
+  const minSubtotal = minStay + minFood + minTransport;
+  const minMisc = Math.round(minSubtotal * floor.miscBufferRatio);
+  const minimumFeasibleCost = minSubtotal + minMisc;
+
+  const parsedMaxBudget =
+    maxBudget !== null && maxBudget !== '' && !Number.isNaN(Number(maxBudget)) && Number(maxBudget) > 0
+      ? Number(maxBudget)
+      : null;
+
+  if (parsedMaxBudget === null) {
+    return {
+      feasible: true,
+      hasMaxBudget: false,
+      maxBudget: null,
+      preferredTier: normalizedTier,
+      currency: currCode,
+      travelerCount: count,
+      duration: days,
+      nights,
+      roomsNeeded,
+      minimumFeasibleCost,
+      shortfall: 0,
+      minComponents: { stay: minStay, food: minFood, transport: minTransport, misc: minMisc }
+    };
+  }
+
+  const roundedMax = Math.round(parsedMaxBudget);
+  const feasible = roundedMax >= minimumFeasibleCost;
+  const shortfall = feasible ? 0 : minimumFeasibleCost - roundedMax;
+
+  return {
+    feasible,
+    hasMaxBudget: true,
+    maxBudget: parsedMaxBudget,
+    preferredTier: normalizedTier,
+    currency: currCode,
+    travelerCount: count,
+    duration: days,
+    nights,
+    roomsNeeded,
+    minimumFeasibleCost,
+    shortfall,
+    minComponents: { stay: minStay, food: minFood, transport: minTransport, misc: minMisc }
+  };
+}
+
+/**
+ * Adaptive mixed-tier expense allocation.
+ * Preserves as much of the user's preferred tier as fits within maxBudget,
+ * stepping down transport -> food -> stay only as needed, and computes the
+ * remaining activity allowance so total <= maxBudget is guaranteed.
+ */
+function allocateAdaptiveBudget({
+  preferredTier = 'moderate',
+  maxBudget = null,
+  travelerCount = 1,
+  duration = 3,
+  currency = 'INR'
+}) {
+  const feasibility = analyzeBudgetFeasibility({
+    preferredTier,
+    maxBudget,
+    travelerCount,
+    duration,
+    currency
+  });
+
+  if (!feasibility.feasible) {
+    const tLabel = feasibility.travelerCount === 1 ? 'traveler' : 'travelers';
+    const dLabel = feasibility.duration === 1 ? 'day' : 'days';
+    return {
+      ...feasibility,
+      allocation: null,
+      compromises: [
+        `Provided maximum budget (${formatCost(feasibility.maxBudget, feasibility.currency)}) is below the minimum feasible cost (${formatCost(feasibility.minimumFeasibleCost, feasibility.currency)}) for ${feasibility.travelerCount} ${tLabel} and ${feasibility.duration} ${dLabel}.`
+      ]
+    };
+  }
+
+  const {
+    currency: currCode,
+    preferredTier: normTier,
+    travelerCount: count,
+    duration: days,
+    nights,
+    roomsNeeded,
+    hasMaxBudget,
+    maxBudget: parsedMaxBudget,
+    minimumFeasibleCost
+  } = feasibility;
+
+  if (!hasMaxBudget) {
+    const rates = getTierRatesForComponent(currCode, normTier);
+    const stay = Math.round(rates.stayPerRoomNight * roomsNeeded * nights);
+    const food = Math.round(rates.foodPerPersonDay * count * days);
+    const transport = Math.round(rates.transportPerGroupDay * days);
+    return {
+      ...feasibility,
+      stayTier: normTier,
+      foodTier: normTier,
+      transportTier: normTier,
+      effectiveRates: { ...rates },
+      components: { stay, food, transport, miscRatio: rates.miscBufferRatio },
+      remainingActivityAllowance: null,
+      compromises: [],
+      effectiveChoices: {
+        stay: getServiceLabel('stay', normTier),
+        food: getServiceLabel('food', normTier),
+        transport: getServiceLabel('transport', normTier)
+      }
+    };
+  }
+
+  const TIER_ORDER = ['luxury', 'moderate', 'budget', 'floor'];
+  const startIdx = TIER_ORDER.indexOf(normTier);
+
+  const computeCandidate = (sIdx, fIdx, tIdx) => {
+    const sRates = getTierRatesForComponent(currCode, TIER_ORDER[sIdx]);
+    const fRates = getTierRatesForComponent(currCode, TIER_ORDER[fIdx]);
+    const tRates = getTierRatesForComponent(currCode, TIER_ORDER[tIdx]);
+    const stay = Math.round(sRates.stayPerRoomNight * roomsNeeded * nights);
+    const food = Math.round(fRates.foodPerPersonDay * count * days);
+    const transport = Math.round(tRates.transportPerGroupDay * days);
+    const miscRatio = Math.min(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
+    const subtotal = stay + food + transport;
+    const misc = Math.round(subtotal * miscRatio);
+    const baseTotal = subtotal + misc;
+    if (baseTotal > parsedMaxBudget) return null;
+
+    let actAllow = Math.max(0, Math.floor(parsedMaxBudget / (1 + miscRatio) - subtotal));
+    while (
+      actAllow > 0 &&
+      subtotal + actAllow + Math.round((subtotal + actAllow) * miscRatio) > parsedMaxBudget
+    ) {
+      actAllow--;
+    }
+
+    // Deterministic scoring:
+    // 1. Prefer staying close to preferredTier (lower step-down penalty).
+    // 2. Preserve balanced transport (penalize dropping transport >1 tier below stay/food).
+    // 3. Preserve meaningful sightseeing allowance (>= 10% of maxBudget or >= 1500 INR / 40 USD).
+    const minMeaningfulAct = currCode === 'USD' ? Math.min(40 * days, parsedMaxBudget * 0.1) : Math.min(1000 * days, parsedMaxBudget * 0.1);
+    const stepPenalty = (sIdx - startIdx) * 18 + (fIdx - startIdx) * 16 + (tIdx - startIdx) * 14;
+    const transportImbalance = Math.max(0, tIdx - Math.min(sIdx, fIdx) - 1) * 12;
+    const activityBonus = actAllow >= minMeaningfulAct ? 25 : (actAllow > 0 ? 5 : -20);
+    const score = 100 - stepPenalty - transportImbalance + activityBonus;
+
+    return {
+      sIdx, fIdx, tIdx,
+      stay, food, transport, miscRatio, subtotal, total: baseTotal,
+      sRates, fRates, tRates,
+      actAllow,
+      score
+    };
+  };
+
+  let best = null;
+  for (let s = startIdx; s <= 3; s++) {
+    for (let f = startIdx; f <= 3; f++) {
+      for (let t = startIdx; t <= 3; t++) {
+        const cand = computeCandidate(s, f, t);
+        if (!cand) continue;
+        if (
+          !best ||
+          cand.score > best.score ||
+          (cand.score === best.score && cand.actAllow > best.actAllow) ||
+          (cand.score === best.score && cand.actAllow === best.actAllow && cand.sIdx < best.sIdx)
+        ) {
+          best = cand;
+        }
+      }
+    }
+  }
+
+  // Fallback to floor if somehow no candidate matched (guaranteed feasible by analyzeBudgetFeasibility)
+  if (!best) {
+    best = computeCandidate(3, 3, 3);
+  }
+
+  const stayTier = TIER_ORDER[best.sIdx];
+  const foodTier = TIER_ORDER[best.fIdx];
+  const transportTier = TIER_ORDER[best.tIdx];
+  const remainingActivityAllowance = best.actAllow;
+  const current = best;
+
+  const compromises = [];
+  if (stayTier !== normTier) {
+    compromises.push(`Accommodation adjusted from ${normTier} to ${stayTier} (${getServiceLabel('stay', stayTier)}) to fit budget.`);
+  }
+  if (foodTier !== normTier) {
+    compromises.push(`Dining adjusted from ${normTier} to ${foodTier} (${getServiceLabel('food', foodTier)}) to fit budget.`);
+  }
+  if (transportTier !== normTier) {
+    compromises.push(`Local transport adjusted from ${normTier} to ${transportTier} (${getServiceLabel('transport', transportTier)}) to fit budget.`);
+  }
+
+  return {
+    ...feasibility,
+    stayTier,
+    foodTier,
+    transportTier,
+    effectiveRates: {
+      stayPerRoomNight: current.sRates.stayPerRoomNight,
+      foodPerPersonDay: current.fRates.foodPerPersonDay,
+      transportPerGroupDay: current.tRates.transportPerGroupDay,
+      miscBufferRatio: current.miscRatio
+    },
+    components: {
+      stay: current.stay,
+      food: current.food,
+      transport: current.transport,
+      miscRatio: current.miscRatio
+    },
+    remainingActivityAllowance,
+    compromises,
+    effectiveChoices: {
+      stay: getServiceLabel('stay', stayTier),
+      food: getServiceLabel('food', foodTier),
+      transport: getServiceLabel('transport', transportTier)
+    }
+  };
+}
+
+/**
+ * Selective Enhanced Allocation:
+ * Starting from the primary plan's effective service tiers, enumerates supported
+ * upgrade combinations and selects the closest meaningful upgrade targeting
+ * ~25-50% additional expenditure above primaryTotal (soft planning target).
+ */
+function allocateSelectiveEnhancedBudget({
+  primaryAllocation = null,
+  primaryTotal = null,
+  travelerCount = 1,
+  duration = 3,
+  currency = 'INR'
+}) {
+  const currCode = currency === 'USD' ? 'USD' : 'INR';
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const days = Math.max(parseInt(duration, 10) || 1, 1);
+  const nights = Math.max(days - 1, 1);
+  const roomsNeeded = Math.ceil(count / 2);
+
+  const UPGRADE_ORDER = ['floor', 'budget', 'moderate', 'luxury'];
+  const pStay = primaryAllocation?.stayTier || 'moderate';
+  const pFood = primaryAllocation?.foodTier || 'moderate';
+  const pTrans = primaryAllocation?.transportTier || 'moderate';
+
+  const sStart = Math.max(0, UPGRADE_ORDER.indexOf(pStay));
+  const fStart = Math.max(0, UPGRADE_ORDER.indexOf(pFood));
+  const tStart = Math.max(0, UPGRADE_ORDER.indexOf(pTrans));
+
+  const basePrimary = Number.isFinite(primaryTotal) && primaryTotal > 0 ? primaryTotal : null;
+  const idealTarget = basePrimary ? basePrimary * 1.375 : null;
+
+  let best = null;
+  for (let s = sStart; s < UPGRADE_ORDER.length; s++) {
+    for (let f = fStart; f < UPGRADE_ORDER.length; f++) {
+      for (let t = tStart; t < UPGRADE_ORDER.length; t++) {
+        const isSameAsPrimary = s === sStart && f === fStart && t === tStart;
+        if (isSameAsPrimary && !(sStart === 3 && fStart === 3 && tStart === 3)) continue;
+
+        const sTier = UPGRADE_ORDER[s];
+        const fTier = UPGRADE_ORDER[f];
+        const tTier = UPGRADE_ORDER[t];
+        const sRates = getTierRatesForComponent(currCode, sTier);
+        const fRates = getTierRatesForComponent(currCode, fTier);
+        const tRates = getTierRatesForComponent(currCode, tTier);
+
+        const stay = Math.round(sRates.stayPerRoomNight * roomsNeeded * nights);
+        const food = Math.round(fRates.foodPerPersonDay * count * days);
+        const transport = Math.round(tRates.transportPerGroupDay * days);
+        const miscRatio = Math.max(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
+        const subtotal = stay + food + transport;
+        const estimatedBaseTotal = subtotal + Math.round(subtotal * miscRatio);
+
+        let score = 0;
+        if (idealTarget) {
+          const dist = Math.abs(estimatedBaseTotal - idealTarget) / idealTarget;
+          score = 100 - dist * 100;
+          if (estimatedBaseTotal >= basePrimary * 1.25 && estimatedBaseTotal <= basePrimary * 1.5) {
+            score += 30;
+          }
+        } else {
+          score = 100 - (s - sStart + f - fStart + t - tStart) * 10;
+        }
+
+        if (!best || score > best.score) {
+          best = {
+            sTier, fTier, tTier, sRates, fRates, tRates,
+            stay, food, transport, miscRatio, estimatedBaseTotal, score
+          };
+        }
+      }
+    }
+  }
+
+  const chosen = best || {
+    sTier: 'luxury', fTier: 'luxury', tTier: 'luxury',
+    sRates: getTierRatesForComponent(currCode, 'luxury'),
+    fRates: getTierRatesForComponent(currCode, 'luxury'),
+    tRates: getTierRatesForComponent(currCode, 'luxury'),
+    miscRatio: 0.10
+  };
+
+  const serviceImprovements = [];
+  if (chosen.sTier !== pStay) serviceImprovements.push(`Accommodation upgraded from ${pStay} to ${chosen.sTier} (${getServiceLabel('stay', chosen.sTier)})`);
+  if (chosen.fTier !== pFood) serviceImprovements.push(`Dining upgraded from ${pFood} to ${chosen.fTier} (${getServiceLabel('food', chosen.fTier)})`);
+  if (chosen.tTier !== pTrans) serviceImprovements.push(`Transport upgraded from ${pTrans} to ${chosen.tTier} (${getServiceLabel('transport', chosen.tTier)})`);
+  if (serviceImprovements.length === 0) serviceImprovements.push('Curated premium experiences and priority access');
+
+  const baseEst = chosen.estimatedBaseTotal || 0;
+  const targetVal = idealTarget ? Math.round(idealTarget) : Math.round(baseEst * 1.15);
+  const enhancedActivityAllowance = Math.max(
+    currCode === 'USD' ? 25 * days : 500 * days,
+    targetVal > baseEst ? targetVal - baseEst : Math.round(baseEst * 0.12)
+  );
+
+  return {
+    feasible: true,
+    stayTier: chosen.sTier,
+    foodTier: chosen.fTier,
+    transportTier: chosen.tTier,
+    indicativeTarget: targetVal,
+    enhancedActivityAllowance,
+    effectiveRates: {
+      stayPerRoomNight: chosen.sRates.stayPerRoomNight,
+      foodPerPersonDay: chosen.fRates.foodPerPersonDay,
+      transportPerGroupDay: chosen.tRates.transportPerGroupDay,
+      miscBufferRatio: chosen.miscRatio
+    },
+    effectiveChoices: {
+      stay: getServiceLabel('stay', chosen.sTier),
+      food: getServiceLabel('food', chosen.fTier),
+      transport: getServiceLabel('transport', chosen.tTier)
+    },
+    serviceImprovements
   };
 }
 
@@ -461,13 +884,19 @@ function validateAndOptimizeBudget({
   maxBudget = null,
   travelerCount = 1,
   duration = 3,
-  currency = 'INR'
+  currency = 'INR',
+  optimize = true,
+  allocation = null,
+  preferredTier = null
 }) {
   const safePlan = plan && typeof plan === 'object' ? plan : {};
   const currCode = currency === 'USD' ? 'USD' : 'INR';
   const currSym = currCode === 'USD' ? '$' : '₹';
   const normalizedTier = TIER_RATES[currCode][tier] ? tier : 'moderate';
-  const rates = TIER_RATES[currCode][normalizedTier];
+  const rates =
+    allocation && allocation.feasible && allocation.effectiveRates
+      ? allocation.effectiveRates
+      : TIER_RATES[currCode][normalizedTier];
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const days = Math.max(parseInt(duration, 10) || 1, 1);
   const nights = Math.max(days - 1, 1);
@@ -486,16 +915,20 @@ function validateAndOptimizeBudget({
   let foodTotal = Math.round(effectiveFoodRate * count * days);
   let transportTotal = Math.round(effectiveTransportRate * days);
 
-  const stayLabel = normalizedTier === 'luxury'
-    ? '5-Star Resort / Heritage Palace'
-    : normalizedTier === 'moderate'
-    ? '3-Star Boutique / Haveli'
-    : 'Hostel / Homestay';
-  const foodLabel = normalizedTier === 'luxury'
-    ? 'Fine Dining & Chef Tastings'
-    : normalizedTier === 'moderate'
-    ? 'Cafes & Specialty Bistros'
-    : 'Local Dhabas & Street Food';
+  const stayLabel =
+    allocation?.effectiveChoices?.stay ||
+    (normalizedTier === 'luxury'
+      ? '5-Star Resort / Heritage Palace'
+      : normalizedTier === 'moderate'
+      ? '3-Star Boutique / Haveli'
+      : 'Hostel / Homestay');
+  const foodLabel =
+    allocation?.effectiveChoices?.food ||
+    (normalizedTier === 'luxury'
+      ? 'Fine Dining & Chef Tastings'
+      : normalizedTier === 'moderate'
+      ? 'Cafes & Specialty Bistros'
+      : 'Local Dhabas & Street Food');
   const transportLabel = normalizedTier === 'luxury'
     ? 'Private AC Chauffeur Vehicle'
     : normalizedTier === 'moderate'
@@ -568,41 +1001,16 @@ function validateAndOptimizeBudget({
   let budgetShortfall = 0;
   const optimizationNotes = [];
 
-  // 3. Strict Plan Budget Ceiling Enforcement
-  if (normalizedTier === 'budget' && parsedMaxBudget && calculatedTotal > parsedMaxBudget) {
+  // 3. Strict Plan Budget Ceiling Enforcement (only when optimize === true)
+  if (optimize && (normalizedTier === 'budget' || (allocation && allocation.feasible)) && parsedMaxBudget && calculatedTotal > parsedMaxBudget) {
     isOptimized = true;
     const initialEstimate = calculatedTotal;
     optimizationNotes.push(
       `Initial estimate (${formatCost(initialEstimate, currCode)}) exceeded budget ceiling (${formatCost(parsedMaxBudget, currCode)}). Applied cost optimizations:`
     );
 
-    const highActivityThreshold = currCode === 'USD' ? 25 : 800;
-    const cappedActivityCost = currCode === 'USD' ? '$5' : '₹150';
-    let modifiedActivityCount = 0;
-
-    // Step A (Pass 1): Cap high-cost activities to low-cost alternatives
-    if (Array.isArray(safePlan.itinerary)) {
-      safePlan.itinerary.forEach((dayPlan) => {
-        if (Array.isArray(dayPlan?.activities)) {
-          dayPlan.activities.forEach((act) => {
-            const currentCost = parseCostString(act?.estimatedCost, currCode);
-            if (currentCost !== null && currentCost > highActivityThreshold) {
-              act.estimatedCost = cappedActivityCost;
-              const budgetTip = 'Budget tip: Avail student/group pass or self-guided morning entry.';
-              if (!act.tips || !act.tips.includes('Budget tip:')) {
-                act.tips = (act.tips ? `${act.tips} • ` : '') + budgetTip;
-              }
-              modifiedActivityCount += 1;
-            }
-          });
-        }
-      });
-    }
-
-    // Recalculate activity total from updated itinerary
-    totalActivitiesCost = calculateActivitiesTotal(safePlan.itinerary, currCode, count).total;
-
-    // Minimum feasible floor rates
+    // Note: Do not overwrite known paid activity prices with 'Free' or arbitrary lower prices.
+    // Keep actual activity costs intact and scale core stay/food/transport rates if feasible.
     const minRoomRate = currCode === 'USD' ? 20 : 600;
     const minFoodRate = currCode === 'USD' ? 12 : 350;
     const minTransportRate = currCode === 'USD' ? 8 : 250;
@@ -619,32 +1027,7 @@ function validateAndOptimizeBudget({
 
     // Maximum subtotal that keeps subtotal + Math.round(subtotal * ratio) <= parsedMaxBudget
     const maxAllowedSubtotal = Math.floor((parsedMaxBudget - 0.5) / (1 + rates.miscBufferRatio));
-    let availableCoreBudget = maxAllowedSubtotal - totalActivitiesCost;
-
-    // Step A (Pass 2): If paid activities prevent core minimums from fitting, switch remaining paid activities to Free
-    if (availableCoreBudget < minCoreTotal && totalActivitiesCost > 0 && Array.isArray(safePlan.itinerary)) {
-      safePlan.itinerary.forEach((dayPlan) => {
-        if (Array.isArray(dayPlan?.activities)) {
-          dayPlan.activities.forEach((act) => {
-            const currentCost = parseCostString(act?.estimatedCost, currCode);
-            if (currentCost !== null && currentCost > 0) {
-              act.estimatedCost = 'Free';
-              const freeTip = 'Budget tip: Switched to free public access / self-guided walk.';
-              if (!act.tips || !act.tips.includes('Budget tip:')) {
-                act.tips = (act.tips ? `${act.tips} • ` : '') + freeTip;
-              }
-              modifiedActivityCount += 1;
-            }
-          });
-        }
-      });
-      totalActivitiesCost = calculateActivitiesTotal(safePlan.itinerary, currCode, count).total;
-      availableCoreBudget = maxAllowedSubtotal - totalActivitiesCost;
-    }
-
-    if (modifiedActivityCount > 0) {
-      optimizationNotes.push('• Replaced high-cost paid activities with low-cost or free landmark access');
-    }
+    const availableCoreBudget = maxAllowedSubtotal - totalActivitiesCost;
 
     // Step B: Scale stay, food, and transport consistently between minimum floor and base tier rates
     if (availableCoreBudget < minCoreTotal) {
@@ -738,6 +1121,14 @@ function validateAndOptimizeBudget({
     costValidationErrors: [],
     isOptimized,
     optimizationNotes,
+    preferredTier: preferredTier || allocation?.preferredTier || normalizedTier,
+    effectiveChoices: allocation?.effectiveChoices || {
+      stay: stayLabel,
+      food: foodLabel,
+      transport: transportLabel
+    },
+    compromises: Array.isArray(allocation?.compromises) ? allocation.compromises : [],
+    minimumFeasibleCost: allocation?.minimumFeasibleCost ?? null,
     components: {
       stay: accommodationTotal,
       food: foodTotal,
@@ -757,10 +1148,19 @@ function validateAndOptimizeBudget({
   };
 }
 
+function calculateBudgetOnly(params) {
+  return validateAndOptimizeBudget({ ...params, optimize: false });
+}
+
 module.exports = {
   validateAndOptimizeBudget,
+  calculateBudgetOnly,
+  analyzeBudgetFeasibility,
+  allocateAdaptiveBudget,
+  allocateSelectiveEnhancedBudget,
   parseCostString,
   parseAndValidateCost,
   formatCost,
-  TIER_RATES
+  TIER_RATES,
+  MIN_FLOOR_RATES
 };

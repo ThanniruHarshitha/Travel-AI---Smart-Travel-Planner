@@ -46,10 +46,9 @@ const ItineraryMap = ({ itinerary = [], activeDay = 1, destination = 'Goa', coor
         scrollWheelZoom: false
       });
 
-      // CartoDB Dark Matter tile layer for stunning dark glassmorphism UI match
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
-        subdomains: 'abcd',
+      // OpenStreetMap standard keyless tile layer
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         maxZoom: 19
       }).addTo(map);
 
@@ -80,8 +79,11 @@ const ItineraryMap = ({ itinerary = [], activeDay = 1, destination = 'Goa', coor
     daysToRender.forEach((dayPlan) => {
       if (Array.isArray(dayPlan.activities)) {
         dayPlan.activities.forEach((act) => {
-          if (act.coordinates && act.coordinates.lat && act.coordinates.lng) {
-            const markerPos = [act.coordinates.lat, act.coordinates.lng];
+          const lat = Number(act?.coordinates?.lat);
+          const lng = Number(act?.coordinates?.lng);
+          const isValidCoord = Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+          if (isValidCoord) {
+            const markerPos = [lat, lng];
             bounds.push(markerPos);
 
             const icon = createCustomIcon(act.time);
@@ -133,6 +135,9 @@ const ItineraryMap = ({ itinerary = [], activeDay = 1, destination = 'Goa', coor
           <span className="legend-item"><span className="legend-dot afternoon"></span>Afternoon</span>
           <span className="legend-item"><span className="legend-dot evening"></span>Evening</span>
         </div>
+      </div>
+      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: '0.6rem' }}>
+        Note: Map pins show approximate locations around the destination center (not verified attraction addresses).
       </div>
       <div 
         ref={mapContainerRef} 

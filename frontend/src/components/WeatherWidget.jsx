@@ -62,7 +62,12 @@ const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
               Weather & Travel Radar: {weather.destination || destination}
             </h4>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              {weather.source === 'live-api' ? 'Live Satellite Observation' : 'Verified Seasonal Climatology'}
+              {weather.weatherType === 'forecast'
+                ? '5-Day OpenWeatherMap Forecast'
+                : weather.weatherType === 'current' || weather.source === 'live-api'
+                ? 'Current Live Weather'
+                : 'Estimated Seasonal Guidance'}
+              {weather.coverageNote ? ` • ${weather.coverageNote}` : ''}
             </span>
           </div>
         </div>

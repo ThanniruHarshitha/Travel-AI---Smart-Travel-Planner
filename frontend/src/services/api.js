@@ -1,4 +1,5 @@
-const API_BASE = 'http://localhost:5000/api';
+const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+const API_BASE = rawBaseUrl.endsWith('/api') ? rawBaseUrl : `${rawBaseUrl}/api`;
 const AUTH_URL = `${API_BASE}/auth`;
 const TRIPS_URL = `${API_BASE}/trips`;
 
@@ -89,6 +90,27 @@ export const refineTripAPI = async (refineData, token) => {
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.message || 'Failed to refine itinerary');
+  }
+  return data;
+};
+
+/**
+ * Recalculate budget deterministically after manual activity edits
+ */
+export const recalculateBudgetAPI = async (budgetData, token, { signal } = {}) => {
+  const response = await fetch(`${TRIPS_URL}/recalculate-budget`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify(budgetData),
+    signal
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to recalculate budget');
   }
   return data;
 };

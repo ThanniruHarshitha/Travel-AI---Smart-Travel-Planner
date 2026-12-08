@@ -1,6 +1,5 @@
-const { GoogleGenAI } = require('@google/genai');
 const Groq = require('groq-sdk');
-const { validateAndOptimizeBudget } = require('./budgetService');
+const { validateAndOptimizeBudget, allocateAdaptiveBudget, allocateSelectiveEnhancedBudget, formatCost } = require('./budgetService');
 const { normalizeDestination, getActivityCoordinates } = require('../utils/geoUtils');
 const { getDestinationWeather } = require('./weatherService');
 const { generatePackingChecklist } = require('./packingService');
@@ -371,7 +370,7 @@ function parseOptionalMaxBudget(maxBudget) {
 /**
  * Procedural Fallback Engine
  */
-function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', destData, themePool, genericActivities, targetBudget = null, isEnhanced = false }) {
+function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', destData, themePool, genericActivities, targetBudget = null, isEnhanced = false, allocation = null }) {
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const geoCenter = normalizeDestination(destination);
@@ -462,7 +461,9 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
     maxBudget: isEnhanced ? null : targetBudget,
     travelerCount: count,
     duration: daysCount,
-    currency
+    currency,
+    allocation: isEnhanced ? null : allocation,
+    preferredTier: effectiveTier
   });
 
   const summary = isPremiumLuxury
@@ -551,7 +552,8 @@ function synthesizeItinerary(params) {
     themePool,
     genericActivities,
     targetBudget: parsedMaxBudget,
-    isEnhanced: false
+    isEnhanced: false,
+    allocation: params.adaptiveAllocation || null
   });
 
   // 2. Enhanced Plan (optional upgraded tier; not constrained by user's strict ceiling)
@@ -570,10 +572,15 @@ function synthesizeItinerary(params) {
     isEnhanced: true
   });
 
-  const totalExtra = Math.max(enhancedPlan.estimatedCost.max - strictPlan.estimatedCost.max, 0);
-  const extraPerPerson = Math.round(totalExtra / count);
-  const extraOverUserBudget = parsedMaxBudget ? Math.max(enhancedPlan.estimatedCost.max - parsedMaxBudget, 0) : null;
-  const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
+  const strictMax = strictPlan.estimatedCost?.max;
+  const enhancedMax = enhancedPlan.estimatedCost?.max;
+  const bothValid = Number.isFinite(strictMax) && Number.isFinite(enhancedMax);
+  const totalExtra = bothValid ? Math.max(enhancedMax - strictMax, 0) : null;
+  const extraPerPerson = totalExtra !== null && count > 0 ? Math.round(totalExtra / count) : null;
+  const extraOverUserBudget = Number.isFinite(enhancedMax) && Number.isFinite(parsedMaxBudget)
+    ? Math.max(enhancedMax - parsedMaxBudget, 0)
+    : null;
+  const indicativeTarget = Number.isFinite(parsedMaxBudget) ? Math.round(parsedMaxBudget * 1.45) : null;
 
   return {
     destination: geoCenter.normalized,
@@ -631,7 +638,9 @@ async function generateTripPlan(params) {
     travelerCount = 1,
     interests = [],
     currency = 'INR',
-    maxBudget = null
+    maxBudget = null,
+    startDate = null,
+    endDate = null
   } = params;
 
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
@@ -642,17 +651,54 @@ async function generateTripPlan(params) {
   const currSym = isUSD ? '$' : '₹';
   const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
   const { strictTier, enhancedTier } = resolvePlanTiers(budget);
+  const adaptiveAllocation = allocateAdaptiveBudget({
+    preferredTier: strictTier,
+    maxBudget: parsedMaxBudget,
+    travelerCount: count,
+    duration: daysCount,
+    currency: currCode
+  });
 
-  // Fetch weather and smart packing checklist in parallel
-  const [weatherSnapshot, packingChecklist] = await Promise.all([
-    getDestinationWeather(geo.normalized),
-    Promise.resolve(generatePackingChecklist({
-      destination: geo.normalized,
-      duration: daysCount,
-      travelers,
-      interests
-    }))
-  ]);
+  // Fetch weather before itinerary synthesis so weather context can guide outdoor/indoor choices
+  const weatherSnapshot = await getDestinationWeather(geo.normalized, {
+    startDate,
+    endDate,
+    duration: daysCount
+  });
+  const packingChecklist = generatePackingChecklist({
+    destination: geo.normalized,
+    country: geo.country,
+    duration: daysCount,
+    travelers,
+    interests,
+    weather: weatherSnapshot
+  });
+
+  if (!adaptiveAllocation.feasible) {
+    return {
+      infeasible: true,
+      reason: adaptiveAllocation.compromises[0] || `Maximum budget is below minimum feasible cost (${formatCost(adaptiveAllocation.minimumFeasibleCost, currCode)}).`,
+      minimumFeasibleCost: adaptiveAllocation.minimumFeasibleCost,
+      shortfall: adaptiveAllocation.shortfall,
+      maxBudget: parsedMaxBudget,
+      currency: currCode,
+      currencySymbol: currSym,
+      preferredTier: strictTier,
+      strictPlan: null,
+      enhancedPlan: null,
+      weatherSnapshot,
+      packingChecklist,
+      adjustmentSuggestions: [
+        `Increase maximum budget to at least ${formatCost(adaptiveAllocation.minimumFeasibleCost, currCode)}.`,
+        `Reduce trip duration below ${daysCount} day(s).`,
+        `Reduce traveler count below ${count} traveler(s).`
+      ]
+    };
+  }
+
+  const weatherContextLine = weatherSnapshot
+    ? `- Weather Context (${weatherSnapshot.weatherType || 'estimate'}): ${weatherSnapshot.temp}, ${weatherSnapshot.condition}. ${weatherSnapshot.advisory || ''}`
+    : '';
 
   const ctx = {
     geo,
@@ -666,6 +712,7 @@ async function generateTripPlan(params) {
     currCode,
     currSym,
     parsedMaxBudget,
+    adaptiveAllocation,
     weatherSnapshot,
     packingChecklist
   };
@@ -682,24 +729,32 @@ async function generateTripPlan(params) {
       const model = getGroqModel();
       console.log(`[AI Service] Generating dual-tier trip plan for ${geo.normalized} with Groq (${model})...`);
 
+      const allocationBlock = parsedMaxBudget
+        ? `- Target Maximum Budget Ceiling: ${currSym}${parsedMaxBudget} TOTAL (HARD CONSTRAINT: totalEstimatedCost MUST NOT exceed ${currSym}${parsedMaxBudget})
+- Authoritative Expense Allocation: Stay ${currSym}${adaptiveAllocation.components.stay} (${adaptiveAllocation.effectiveChoices.stay}), Food ${currSym}${adaptiveAllocation.components.food} (${adaptiveAllocation.effectiveChoices.food}), Transport ${currSym}${adaptiveAllocation.components.transport} (${adaptiveAllocation.effectiveChoices.transport})
+- Remaining Activity Allowance: ${currSym}${adaptiveAllocation.remainingActivityAllowance} TOTAL across all ${daysCount} days${adaptiveAllocation.remainingActivityAllowance === 0 ? ' (choose ONLY Free / zero-cost activities)' : ''}`
+        : '';
+
       // STAGE 1: Generate Strict / Primary Plan
       console.log(`[Groq AI] Initiating Stage 1/2: Synthesizing ${strictTier} Plan for ${geo.normalized} (${daysCount} days)...`);
       const strictPrompt = `You are an elite travel curator. Synthesize a ${strictTier}-tier travel plan for:
 - Destination: ${geo.normalized} (${geo.country})
 - Duration: ${daysCount} days
 - Budget Tier: ${tierDescriptions[strictTier]}
-- Travelers: ${travelers} (${count} traveler(s))
+- Travelers: ${travelers} (${count} ${count === 1 ? 'traveler' : 'travelers'})
 - Interests: ${ctx.interests.join(', ')}
 - Target Currency: ${currCode} (symbol: ${currSym})
-${parsedMaxBudget ? `- Target Maximum Budget Ceiling: ${currSym}${parsedMaxBudget} TOTAL` : ''}
+${weatherContextLine ? `${weatherContextLine}\n` : ''}${allocationBlock}
 
 Strict Requirements:
 1. Provide EXACTLY ${daysCount} day objects in "itinerary" array (Day 1 through Day ${daysCount}).
 2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Heritage Old Town Walk"). Do NOT include "Day 1:" prefix.
 3. Each day MUST have EXACTLY 3 distinct activities: "Morning", "Afternoon", and "Evening".
 4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
-5. All activities must be geographically logical for ${geo.normalized}.
-6. Output raw JSON only matching this schema:
+5. All activities MUST be geographically accurate for ${geo.normalized} (e.g., never suggest beaches/sea-views in landlocked cities) and respect local religious/cultural dress & photography rules.
+6. Do NOT invent unverified hotels, restaurants, exclusive darshan lounges, private temple access, or tax-free shopping claims; do NOT make unsupported claims about attraction admission fees, photography permissions, or unrealistic transport; use cautious wording and realistic generic recommendations when details are uncertain, and treat all costs as estimates.
+7. Do NOT list ordinary daily meals or ordinary local transport (autos/cabs/buses) as separately priced activities—daily food and transport allowances are already budgeted separately.
+8. Output raw JSON only matching this schema:
 {
   "summary": "2 sentence overview",
   "itinerary": [
@@ -751,26 +806,47 @@ Strict Requirements:
       }
       console.log(`[Groq AI] Stage 1/2 complete. Strict plan generated successfully (${strictResponse.parsed.itinerary.length} days).`);
 
-      // STAGE 2: Generate Enhanced Upgraded Plan
+      const primaryValidated = validateAndOptimizeBudget({
+        plan: strictResponse.parsed,
+        tier: strictTier,
+        maxBudget: parsedMaxBudget,
+        travelerCount: count,
+        duration: daysCount,
+        currency: currCode,
+        allocation: adaptiveAllocation,
+        preferredTier: strictTier
+      });
+      const preEnhancedAllocation = allocateSelectiveEnhancedBudget({
+        primaryAllocation: adaptiveAllocation,
+        primaryTotal: primaryValidated?.max || null,
+        travelerCount: count,
+        duration: daysCount,
+        currency: currCode
+      });
+      ctx.enhancedAllocation = preEnhancedAllocation;
+
+      // STAGE 2: Generate Selective Enhanced Plan
       const isDoubleLuxury = strictTier === 'luxury' && enhancedTier === 'luxury';
-      const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
-      console.log(`[Groq AI] Initiating Stage 2/2: Synthesizing Enhanced (${enhancedTier}) Plan for ${geo.normalized} (${daysCount} days)...`);
-      const enhancedPrompt = `You are an elite travel curator. Synthesize an upgraded, enhanced travel plan for:
+      const indicativeTarget = preEnhancedAllocation.indicativeTarget || (parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null);
+      console.log(`[Groq AI] Initiating Stage 2/2: Synthesizing Selective Enhanced Plan for ${geo.normalized} (${daysCount} days)...`);
+      const enhancedPrompt = `You are a selective luxury & comfort travel curator. Synthesize a practical, selectively upgraded travel plan for:
 - Destination: ${geo.normalized} (${geo.country})
 - Duration: ${daysCount} days
-- Budget Tier: ${isDoubleLuxury ? 'ultra-luxury VIP (5-star luxury palaces/resorts, private chauffeur, chef tasting menus, exclusive VIP private tours and concierge access)' : tierDescriptions[enhancedTier]}
-- Travelers: ${travelers} (${count} traveler(s))
+- Selected Service Levels: Accommodation: ${preEnhancedAllocation.effectiveChoices.stay}; Food: ${preEnhancedAllocation.effectiveChoices.food}; Transport: ${preEnhancedAllocation.effectiveChoices.transport}
+- Target Activity Allowance: ~${currSym}${preEnhancedAllocation.enhancedActivityAllowance} TOTAL across all ${daysCount} days (keep activity costs realistic and near this allowance; do NOT add ultra-expensive helicopter/yacht/VIP packages)
+- Travelers: ${travelers} (${count} ${count === 1 ? 'traveler' : 'travelers'})
 - Interests: ${ctx.interests.join(', ')}
 - Target Currency: ${currCode} (symbol: ${currSym})
-${indicativeTarget ? `- Indicative Upgrade Budget Reference (soft target, not a strict cap): ~${currSym}${indicativeTarget}` : ''}
+${indicativeTarget ? `- Indicative Upgrade Budget Reference (soft target ~25-50% above primary, not a strict cap): ~${currSym}${indicativeTarget}` : ''}
 
 Strict Requirements:
 1. Provide EXACTLY ${daysCount} day objects in "itinerary" array (Day 1 through Day ${daysCount}).
 2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Private Sunrise Sail & Heritage Walk"). Do NOT include "Day 1:" prefix.
-3. Each day MUST have EXACTLY 3 distinct upgraded activities: "Morning", "Afternoon", and "Evening".${isDoubleLuxury ? ' Choose genuinely premium VIP/private experiences that elevate the standard luxury plan.' : ''}
+3. Each day MUST have EXACTLY 3 distinct upgraded activities: "Morning", "Afternoon", and "Evening".${isDoubleLuxury ? ' Choose genuinely premium, realistic experiences that elevate the standard luxury plan.' : ''}
 4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
-5. All activities must be geographically logical for ${geo.normalized}.
-6. Output raw JSON only matching this schema:
+5. All activities MUST be geographically accurate for ${geo.normalized} and respect local religious/cultural norms. Do NOT invent unverified private temple access, exclusive darshan lounges, or private museum concerts; keep upgrades realistic and practical.
+6. Do NOT list ordinary daily meals or ordinary local transport as separately priced activities—daily food and transport allowances are already budgeted separately.
+7. Output raw JSON only matching this schema:
 {
   "summary": "2 sentence upgraded overview",
   "itinerary": [
@@ -876,6 +952,30 @@ Strict Requirements:
 
       const parsedPlan = parseAndValidateAIResponse(combinedPlan, ctx);
       if (parsedPlan) {
+        if (parsedMaxBudget && parsedPlan.strictPlan?.estimatedCost?.max > parsedMaxBudget) {
+          console.warn(`[AI Service] Strict plan total (${parsedPlan.strictPlan.estimatedCost.max}) exceeded maxBudget (${parsedMaxBudget}). Engaging budget-constrained procedural fallback...`);
+          const fbPlan = synthesizeItinerary({
+            ...params,
+            adaptiveAllocation,
+            weatherSnapshot,
+            packingChecklist
+          });
+          if (fbPlan?.strictPlan?.estimatedCost?.max <= parsedMaxBudget) {
+            return fbPlan;
+          }
+          return {
+            constructionFailed: true,
+            infeasible: false,
+            reason: `Unable to construct a compliant itinerary within ${currSym}${parsedMaxBudget} despite budget-constrained optimization.`,
+            maxBudget: parsedMaxBudget,
+            currency: currCode,
+            currencySymbol: currSym,
+            strictPlan: null,
+            enhancedPlan: null,
+            weatherSnapshot,
+            packingChecklist
+          };
+        }
         console.log(`[AI Service] Successfully synthesized ${daysCount}-day itinerary for ${geo.normalized} via Groq.`);
         console.log(`[AI Service] Final generation source: groq-standard`);
         return parsedPlan;
@@ -893,7 +993,15 @@ Strict Requirements:
   console.log(`[AI Service] Using Procedural Synthesis Fallback Engine for ${destination}`);
   const proceduralResult = synthesizeItinerary(params);
   proceduralResult.weatherSnapshot = weatherSnapshot;
-  proceduralResult.packingChecklist = packingChecklist;
+  proceduralResult.packingChecklist = generatePackingChecklist({
+    destination: geo.normalized,
+    country: geo.country,
+    duration: daysCount,
+    travelers,
+    interests: ctx.interests,
+    weather: weatherSnapshot,
+    itinerary: proceduralResult.strictPlan?.itinerary
+  });
   proceduralResult.generationSource = 'procedural-fallback';
   proceduralResult.groundingUsed = false;
   proceduralResult.sources = [];
@@ -1039,31 +1147,50 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
     maxBudget: parsedMaxBudget,
     travelerCount: ctx.count,
     duration: ctx.duration,
-    currency: ctx.currCode
+    currency: ctx.currCode,
+    allocation: ctx.adaptiveAllocation || null,
+    preferredTier: strictTier
   });
   parsed.strictPlan.estimatedCost = validatedStrictCost;
 
   // Execute independent budget validation on Enhanced Plan as an optional upgraded experience (no hard ceiling)
+  const enhancedAllocation = ctx.enhancedAllocation || allocateSelectiveEnhancedBudget({
+    primaryAllocation: ctx.adaptiveAllocation || null,
+    primaryTotal: validatedStrictCost?.max || null,
+    travelerCount: ctx.count,
+    duration: ctx.duration,
+    currency: ctx.currCode
+  });
   const validatedEnhancedCost = validateAndOptimizeBudget({
     plan: parsed.enhancedPlan,
     tier: enhancedTier,
     maxBudget: null,
     travelerCount: ctx.count,
     duration: ctx.duration,
-    currency: ctx.currCode
+    currency: ctx.currCode,
+    allocation: enhancedAllocation,
+    preferredTier: enhancedTier
   });
   parsed.enhancedPlan.estimatedCost = validatedEnhancedCost;
 
-  const totalExtra = Math.max(validatedEnhancedCost.max - validatedStrictCost.max, 0);
-  const extraPerPerson = Math.round(totalExtra / ctx.count);
-  const extraOverUserBudget = parsedMaxBudget ? Math.max(validatedEnhancedCost.max - parsedMaxBudget, 0) : null;
-  const indicativeTarget = parsedMaxBudget ? Math.round(parsedMaxBudget * 1.45) : null;
+  const strictMax = validatedStrictCost?.max;
+  const enhancedMax = validatedEnhancedCost?.max;
+  const bothValid = Number.isFinite(strictMax) && Number.isFinite(enhancedMax);
+  const totalExtra = bothValid ? Math.max(enhancedMax - strictMax, 0) : null;
+  const extraPerPerson = totalExtra !== null && ctx.count > 0 ? Math.round(totalExtra / ctx.count) : null;
+  const percentageIncrease = bothValid && strictMax > 0 ? Math.round(((enhancedMax - strictMax) / strictMax) * 100) : null;
+  const extraOverUserBudget = Number.isFinite(enhancedMax) && Number.isFinite(parsedMaxBudget)
+    ? Math.max(enhancedMax - parsedMaxBudget, 0)
+    : null;
+  const indicativeTarget = Number.isFinite(parsedMaxBudget) ? Math.round(parsedMaxBudget * 1.45) : null;
 
   parsed.upgradeDetails = {
     totalExtra,
     extraPerPerson,
+    percentageIncrease,
     extraOverUserBudget,
     indicativeTarget,
+    serviceImprovements: enhancedAllocation?.serviceImprovements || parsed.upgradeDetails?.perks || [],
     perks: parsed.upgradeDetails?.perks || (enhancedTier === 'luxury'
       ? [
           '5-star luxury resort / heritage palace accommodation',
@@ -1093,7 +1220,15 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
   parsed.groundingUsed = false;
   parsed.sources = [];
   parsed.weatherSnapshot = ctx.weatherSnapshot;
-  parsed.packingChecklist = ctx.packingChecklist;
+  parsed.packingChecklist = generatePackingChecklist({
+    destination: ctx.geo.normalized,
+    country: ctx.geo.country,
+    duration: ctx.duration,
+    travelers: ctx.travelers,
+    interests: ctx.interests,
+    weather: ctx.weatherSnapshot,
+    itinerary: parsed.strictPlan.itinerary
+  });
   parsed.summary = parsed.strictPlan.summary;
   parsed.estimatedCost = parsed.strictPlan.estimatedCost;
   parsed.itinerary = parsed.strictPlan.itinerary;
@@ -1110,7 +1245,7 @@ const parseAndValidateGeminiResponse = parseAndValidateAIResponse;
  * using Groq with procedural fallback, preserving effective tier, currency,
  * traveler count, duration, and maxBudget unless explicitly changed.
  */
-async function refineTripPlan({ existingItinerary, instruction, destination, currency = null, maxBudget = null }) {
+async function refineTripPlan({ existingItinerary, instruction, destination, currency = null, maxBudget = null, existingChecklist = null, weatherSnapshot = null }) {
   const safeExisting = existingItinerary && typeof existingItinerary === 'object' ? existingItinerary : {};
   const geo = normalizeDestination(destination || safeExisting.destination);
   const rawCurrency = currency || safeExisting.estimatedCost?.currency || 'INR';
@@ -1151,9 +1286,10 @@ User Refinement Request: "${instruction}"
 
 Instructions:
 1. Update the itinerary based ONLY on the user's request (e.g. swap activity, change pace, make kid-friendly, add adventure, optimize budget).
-2. Keep the same day structure and Morning/Afternoon/Evening slots.
-3. Keep clean titles without "Day 1:" prefixes.
-4. Output valid, raw JSON only matching this schema:
+2. Keep the same day structure and Morning/Afternoon/Evening slots, geographically accurate for ${geo.normalized}, and do not invent unverified exclusive access.
+3. Do NOT list ordinary daily meals or ordinary local transport as separately priced activities.
+4. Keep clean titles without "Day 1:" prefixes.
+5. Output valid, raw JSON only matching this schema:
 {
   "itinerary": [
     {
@@ -1222,6 +1358,16 @@ Instructions:
           success: true,
           itinerary: parsed.itinerary,
           estimatedCost: updatedCost,
+          packingChecklist: generatePackingChecklist({
+            destination: geo.normalized,
+            country: geo.country,
+            duration: effectiveDuration,
+            travelers: safeExisting.travelers || 'solo',
+            interests: safeExisting.interests || [],
+            weather: weatherSnapshot,
+            itinerary: parsed.itinerary,
+            existingChecklist
+          }),
           budget: effectiveTier,
           travelerCount: effectiveTravelerCount,
           duration: effectiveDuration,
@@ -1280,6 +1426,16 @@ Instructions:
     success: true,
     itinerary: modifiedItinerary,
     estimatedCost: updatedCost,
+    packingChecklist: generatePackingChecklist({
+      destination: geo.normalized,
+      country: geo.country,
+      duration: finalDuration,
+      travelers: safeExisting.travelers || 'solo',
+      interests: safeExisting.interests || [],
+      weather: weatherSnapshot,
+      itinerary: modifiedItinerary,
+      existingChecklist
+    }),
     budget: effectiveTier,
     travelerCount: effectiveTravelerCount,
     duration: finalDuration,

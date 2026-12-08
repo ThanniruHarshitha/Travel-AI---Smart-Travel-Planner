@@ -1,6 +1,8 @@
+const mongoose = require('mongoose');
 const Trip = require('../models/Trip');
 const { generateTripPlan, refineTripPlan } = require('../services/aiService');
 const { getDestinationWeather } = require('../services/weatherService');
+const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget } = require('../services/budgetService');
 
 /**
  * @desc    Generate AI itinerary plan
@@ -54,7 +56,7 @@ const generateTrip = async (req, res) => {
  */
 const refineTrip = async (req, res) => {
   try {
-    const { existingItinerary, instruction, destination, currency, maxBudget } = req.body;
+    const { existingItinerary, instruction, destination, currency, maxBudget, existingChecklist, weatherSnapshot } = req.body;
 
     if (!existingItinerary || !instruction) {
       return res.status(400).json({ message: 'Existing itinerary and refinement instruction are required' });
@@ -65,7 +67,9 @@ const refineTrip = async (req, res) => {
       instruction,
       destination: destination || existingItinerary.destination || 'Goa',
       currency: currency || 'INR',
-      maxBudget: maxBudget ? parseFloat(maxBudget) : null
+      maxBudget: maxBudget ? parseFloat(maxBudget) : null,
+      existingChecklist: existingChecklist || null,
+      weatherSnapshot: weatherSnapshot || null
     });
 
     res.status(200).json({
@@ -90,11 +94,15 @@ const saveTrip = async (req, res) => {
   try {
     const {
       destination,
+      country,
       duration,
       budget,
+      planType,
+      maxBudget,
       travelers,
       travelerCount,
       interests,
+      currency,
       summary,
       estimatedCost,
       itinerary,
@@ -105,32 +113,68 @@ const saveTrip = async (req, res) => {
       sources,
       weatherSnapshot,
       packingChecklist,
-      coordinates
+      coordinates,
+      upgradeDetails
     } = req.body;
 
     if (!destination || !duration || !itinerary) {
       return res.status(400).json({ message: 'Destination, duration, and itinerary are required to save a trip' });
     }
 
+    const parsedDuration = parseInt(duration, 10);
+    const parsedTravelerCount = travelerCount ? Math.max(parseInt(travelerCount, 10) || 1, 1) : 1;
+    const rawMax = maxBudget !== null && maxBudget !== undefined && maxBudget !== '' ? parseFloat(maxBudget) : null;
+    const parsedMaxBudget = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : null;
+    const rawTier = String(budget || 'moderate').trim().toLowerCase();
+    const effectiveTier = ['budget', 'moderate', 'luxury'].includes(rawTier) ? rawTier : 'moderate';
+    const effectivePlanType = planType === 'strict' || planType === 'enhanced' ? planType : null;
+    const effectiveCurrency = (currency || estimatedCost?.currency) === 'USD' ? 'USD' : 'INR';
+
+    // Server-side deterministic calculation-only check (preserves manually edited activity prices)
+    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : parsedMaxBudget;
+    const allocation = effectiveMaxForCalc
+      ? allocateAdaptiveBudget({
+          preferredTier: effectiveTier,
+          maxBudget: effectiveMaxForCalc,
+          travelerCount: parsedTravelerCount,
+          duration: parsedDuration,
+          currency: effectiveCurrency
+        })
+      : null;
+
+    const validatedEstimatedCost = calculateBudgetOnly({
+      plan: { itinerary },
+      tier: effectiveTier,
+      maxBudget: effectiveMaxForCalc,
+      travelerCount: parsedTravelerCount,
+      duration: parsedDuration,
+      currency: effectiveCurrency,
+      allocation
+    });
+
     const trip = await Trip.create({
       user: req.user._id,
-      destination,
-      duration: parseInt(duration, 10),
-      budget: budget || 'moderate',
+      destination: String(destination).trim(),
+      country: country ? String(country).trim() : 'India',
+      duration: parsedDuration,
+      budget: effectiveTier,
+      planType: effectivePlanType,
+      maxBudget: parsedMaxBudget,
       travelers: travelers || 'solo',
-      travelerCount: travelerCount ? parseInt(travelerCount, 10) : 1,
+      travelerCount: parsedTravelerCount,
       interests: Array.isArray(interests) ? interests : [],
       summary: summary || '',
-      estimatedCost: estimatedCost || {},
+      estimatedCost: validatedEstimatedCost,
+      upgradeDetails: upgradeDetails || undefined,
       itinerary: itinerary || [],
-      startDate: startDate || null,
-      endDate: endDate || null,
+      startDate: startDate !== undefined ? startDate : null,
+      endDate: endDate !== undefined ? endDate : null,
       generationSource: generationSource || 'procedural-fallback',
       groundingUsed: !!groundingUsed,
       sources: Array.isArray(sources) ? sources : [],
-      weatherSnapshot: weatherSnapshot || null,
+      weatherSnapshot: weatherSnapshot !== undefined ? weatherSnapshot : null,
       packingChecklist: Array.isArray(packingChecklist) ? packingChecklist : [],
-      coordinates: coordinates || null,
+      coordinates: coordinates !== undefined ? coordinates : null,
       itineraryVersion: 1,
       lastUpdatedAt: new Date()
     });
@@ -156,6 +200,10 @@ const saveTrip = async (req, res) => {
  */
 const updateTrip = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid trip ID format' });
+    }
+
     const trip = await Trip.findById(req.params.id);
 
     if (!trip) {
@@ -171,14 +219,100 @@ const updateTrip = async (req, res) => {
       summary,
       estimatedCost,
       packingChecklist,
-      weatherSnapshot
+      weatherSnapshot,
+      maxBudget,
+      country,
+      coordinates,
+      startDate,
+      endDate,
+      duration,
+      travelerCount,
+      budget,
+      currency,
+      planType
     } = req.body;
 
-    if (itinerary) trip.itinerary = itinerary;
+    const hasBudgetAffectingChange =
+      itinerary !== undefined ||
+      maxBudget !== undefined ||
+      duration !== undefined ||
+      travelerCount !== undefined ||
+      budget !== undefined ||
+      currency !== undefined ||
+      planType !== undefined;
+
+    if (estimatedCost !== undefined && !hasBudgetAffectingChange) {
+      return res.status(400).json({
+        message: 'Direct estimatedCost overrides are not permitted; update budget-affecting fields instead.'
+      });
+    }
+
+    if (itinerary !== undefined) trip.itinerary = itinerary;
     if (summary !== undefined) trip.summary = summary;
-    if (estimatedCost) trip.estimatedCost = estimatedCost;
-    if (packingChecklist) trip.packingChecklist = packingChecklist;
-    if (weatherSnapshot) trip.weatherSnapshot = weatherSnapshot;
+    if (packingChecklist !== undefined) trip.packingChecklist = packingChecklist;
+    if (weatherSnapshot !== undefined) trip.weatherSnapshot = weatherSnapshot;
+    if (country !== undefined) trip.country = country;
+    if (coordinates !== undefined) trip.coordinates = coordinates;
+    if (startDate !== undefined) trip.startDate = startDate;
+    if (endDate !== undefined) trip.endDate = endDate;
+    if (duration !== undefined) {
+      const d = parseInt(duration, 10);
+      if (!Number.isFinite(d) || d < 1 || d > 14) {
+        return res.status(400).json({ message: 'Duration must be between 1 and 14 days' });
+      }
+      trip.duration = d;
+    }
+    if (travelerCount !== undefined) {
+      const tc = parseInt(travelerCount, 10);
+      if (!Number.isFinite(tc) || tc < 1 || tc > 50) {
+        return res.status(400).json({ message: 'Traveler count must be between 1 and 50' });
+      }
+      trip.travelerCount = tc;
+    }
+    if (budget !== undefined) {
+      const rawT = String(budget).trim().toLowerCase();
+      if (!['budget', 'moderate', 'luxury'].includes(rawT)) {
+        return res.status(400).json({ message: 'Invalid budget tier' });
+      }
+      trip.budget = rawT;
+    }
+    if (planType !== undefined) {
+      if (planType !== null && planType !== 'strict' && planType !== 'enhanced') {
+        return res.status(400).json({ message: 'Invalid planType' });
+      }
+      trip.planType = planType;
+    }
+    if (maxBudget !== undefined) {
+      const rawMax = maxBudget !== null && maxBudget !== '' ? parseFloat(maxBudget) : null;
+      trip.maxBudget = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : null;
+    }
+
+    const effectiveCurrency = currency !== undefined
+      ? (currency === 'USD' ? 'USD' : 'INR')
+      : (trip.estimatedCost?.currency || 'INR');
+
+    if (hasBudgetAffectingChange) {
+      const effectiveMaxForCalc = trip.planType === 'enhanced' ? null : trip.maxBudget;
+      const allocation = effectiveMaxForCalc
+        ? allocateAdaptiveBudget({
+            preferredTier: trip.budget || 'moderate',
+            maxBudget: effectiveMaxForCalc,
+            travelerCount: trip.travelerCount || 1,
+            duration: trip.duration || 3,
+            currency: effectiveCurrency
+          })
+        : null;
+
+      trip.estimatedCost = calculateBudgetOnly({
+        plan: { itinerary: trip.itinerary },
+        tier: trip.budget || 'moderate',
+        maxBudget: effectiveMaxForCalc,
+        travelerCount: trip.travelerCount || 1,
+        duration: trip.duration || 3,
+        currency: effectiveCurrency,
+        allocation
+      });
+    }
 
     trip.itineraryVersion = (trip.itineraryVersion || 1) + 1;
     trip.lastUpdatedAt = new Date();
@@ -228,6 +362,10 @@ const getUserTrips = async (req, res) => {
  */
 const getTripById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid trip ID format' });
+    }
+
     const trip = await Trip.findById(req.params.id);
 
     if (!trip) {
@@ -259,6 +397,10 @@ const getTripById = async (req, res) => {
  */
 const deleteTrip = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid trip ID format' });
+    }
+
     const trip = await Trip.findById(req.params.id);
 
     if (!trip) {
@@ -293,7 +435,8 @@ const deleteTrip = async (req, res) => {
 const getWeather = async (req, res) => {
   try {
     const destination = req.query.destination || 'Goa';
-    const weather = await getDestinationWeather(destination);
+    const { startDate, endDate, duration } = req.query;
+    const weather = await getDestinationWeather(destination, { startDate, endDate, duration });
     res.status(200).json({
       success: true,
       data: weather
@@ -307,9 +450,108 @@ const getWeather = async (req, res) => {
   }
 };
 
+/**
+ * @desc    Recalculate budget deterministically after manual activity edits (calculation-only, no DB write, no Groq)
+ * @route   POST /api/trips/recalculate-budget
+ * @access  Private
+ */
+const recalculateBudget = async (req, res) => {
+  try {
+    const {
+      itinerary,
+      duration,
+      travelerCount,
+      budget,
+      currency,
+      maxBudget,
+      planType
+    } = req.body;
+
+    if (!Array.isArray(itinerary) || itinerary.length === 0) {
+      return res.status(400).json({ message: 'Valid non-empty itinerary array is required' });
+    }
+
+    const parsedDuration = parseInt(duration, 10);
+    if (!Number.isFinite(parsedDuration) || parsedDuration < 1 || parsedDuration > 14) {
+      return res.status(400).json({ message: 'Duration must be a number between 1 and 14' });
+    }
+
+    const parsedTravelerCount = parseInt(travelerCount, 10);
+    if (!Number.isFinite(parsedTravelerCount) || parsedTravelerCount < 1 || parsedTravelerCount > 50) {
+      return res.status(400).json({ message: 'Traveler count must be a number between 1 and 50' });
+    }
+
+    const rawTier = String(budget || 'moderate').trim().toLowerCase();
+    if (!['budget', 'moderate', 'luxury'].includes(rawTier)) {
+      return res.status(400).json({ message: 'Invalid budget tier' });
+    }
+
+    const rawCurrency = String(currency || 'INR').trim().toUpperCase();
+    if (!['INR', 'USD'].includes(rawCurrency)) {
+      return res.status(400).json({ message: 'Unsupported currency; must be INR or USD' });
+    }
+
+    let effectivePlanType = null;
+    if (planType !== undefined && planType !== null && planType !== '') {
+      if (planType !== 'strict' && planType !== 'enhanced') {
+        return res.status(400).json({ message: 'Invalid planType; must be strict or enhanced' });
+      }
+      effectivePlanType = planType;
+    }
+
+    let parsedMaxBudget = null;
+    if (maxBudget !== null && maxBudget !== undefined && maxBudget !== '') {
+      const num = Number(maxBudget);
+      if (!Number.isFinite(num) || num <= 0) {
+        return res.status(400).json({ message: 'maxBudget must be a positive finite number or null' });
+      }
+      parsedMaxBudget = num;
+    }
+
+    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : parsedMaxBudget;
+    const allocation = effectiveMaxForCalc
+      ? allocateAdaptiveBudget({
+          preferredTier: rawTier,
+          maxBudget: effectiveMaxForCalc,
+          travelerCount: parsedTravelerCount,
+          duration: parsedDuration,
+          currency: rawCurrency
+        })
+      : null;
+
+    const recalculatedCost = calculateBudgetOnly({
+      plan: { itinerary },
+      tier: rawTier,
+      maxBudget: effectiveMaxForCalc,
+      travelerCount: parsedTravelerCount,
+      duration: parsedDuration,
+      currency: rawCurrency,
+      allocation
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        estimatedCost: recalculatedCost,
+        planType: effectivePlanType,
+        budget: rawTier,
+        currency: rawCurrency,
+        maxBudget: parsedMaxBudget
+      }
+    });
+  } catch (error) {
+    console.error('Error recalculating budget:', error);
+    res.status(500).json({
+      message: 'Failed to recalculate budget',
+      error: error.message
+    });
+  }
+};
+
 module.exports = {
   generateTrip,
   refineTrip,
+  recalculateBudget,
   saveTrip,
   updateTrip,
   getUserTrips,

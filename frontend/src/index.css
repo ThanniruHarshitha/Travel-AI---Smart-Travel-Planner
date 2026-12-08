@@ -1892,8 +1892,23 @@ a {
   .btn,
   #generate-trip-button,
   .circuit-pill,
-  .currency-toggle-wrapper {
+  .currency-toggle-wrapper,
+  .itinerary-map-card,
+  .refinement-drawer-card,
+  .dual-plan-nav,
+  .upgrade-callout-banner,
+  .btn-activity-action,
+  .activity-card-actions,
+  .grounding-status-bar,
+  .leaflet-control-container {
     display: none !important;
+  }
+
+  .budget-summary-panel,
+  .cost-card,
+  .budget-status-banner {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .dashboard-wrapper,
@@ -2523,5 +2538,272 @@ a {
   border-top-color: var(--color-saffron);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
+}
+
+/* ========================================================
+   BUDGET SUMMARY PANEL & VALIDATION STATES
+   ======================================================== */
+.budget-summary-panel {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.budget-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.budget-status-banner.tone-success {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.12);
+  color: #A7F3D0;
+}
+
+.budget-status-banner.tone-warning {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #FDE68A;
+}
+
+.budget-status-banner.tone-error {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #FECACA;
+}
+
+.budget-status-banner.tone-info,
+.budget-status-banner.tone-neutral {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+  color: #BAE6FD;
+}
+
+.budget-component-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+  line-height: 1.35;
+}
+
+.budget-notes-box {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+}
+
+.budget-errors-box {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+}
+
+.dual-tab-badge.badge-strict.tone-warning {
+  background: rgba(245, 158, 11, 0.15);
+  color: #FBBF24;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.dual-tab-badge.badge-strict.tone-error {
+  background: rgba(239, 68, 68, 0.15);
+  color: #FCA5A5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.dual-tab-badge.badge-strict.tone-neutral,
+.dual-tab-badge.badge-strict.tone-info {
+  background: rgba(56, 189, 248, 0.15);
+  color: #BAE6FD;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.print-only-document {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-size: 9pt;
+      color: #64748b;
+    }
+  }
+
+  .screen-only-view {
+    display: none !important;
+  }
+
+  .print-only-document {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-family: 'Inter', Arial, sans-serif;
+    font-size: 10pt;
+    line-height: 1.45;
+  }
+
+  .print-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #ea580c;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+  }
+
+  .print-brand {
+    font-size: 9pt;
+    font-weight: 700;
+    color: #ea580c;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .print-title {
+    font-size: 18pt;
+    margin: 2px 0 0 0;
+    color: #0f172a;
+  }
+
+  .print-meta-badge {
+    border: 1px solid #ea580c;
+    color: #c2410c;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 8.5pt;
+    font-weight: 700;
+  }
+
+  .print-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 9pt;
+    color: #334155;
+    margin-bottom: 8px;
+  }
+
+  .print-summary {
+    margin: 0 0 12px 0;
+    color: #334155;
+  }
+
+  .print-section {
+    margin-bottom: 14px;
+  }
+
+  .print-section-title {
+    font-size: 11.5pt;
+    color: #0f172a;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 3px;
+    margin: 0 0 8px 0;
+    page-break-after: avoid;
+  }
+
+  .print-budget-status {
+    background: #f8fafc;
+    border-left: 3px solid #ea580c;
+    padding: 6px 8px;
+    font-size: 9pt;
+    margin-bottom: 8px;
+  }
+
+  .print-cost-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .print-cost-box {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 6px 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-cost-label {
+    font-size: 7.5pt;
+    color: #64748b;
+    text-transform: uppercase;
+  }
+
+  .print-cost-val {
+    font-size: 9.5pt;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .print-day-title {
+    font-size: 10.5pt;
+    color: #c2410c;
+    margin: 10px 0 6px 0;
+    page-break-after: avoid;
+  }
+
+  .print-activity-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 7px 9px;
+    margin-bottom: 6px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-act-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.5pt;
+  }
+
+  .print-act-cost {
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .print-act-loc,
+  .print-act-tip {
+    font-size: 8.5pt;
+    color: #475569;
+    margin-top: 2px;
+  }
+
+  .print-act-desc {
+    font-size: 9pt;
+    color: #1e293b;
+    margin-top: 3px;
+  }
+
+  .print-packing-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px 12px;
+    font-size: 8.5pt;
+  }
+
+  .print-text {
+    margin: 0 0 4px 0;
+    font-size: 9pt;
+  }
+
+  .print-disclaimer {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 8pt;
+    color: #475569;
+  }
 }
 
