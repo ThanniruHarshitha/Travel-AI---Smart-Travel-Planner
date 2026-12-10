@@ -107,7 +107,7 @@ const PrintableItinerary = ({
             {ec.preferredTier && (
               <div><strong>Preferred Tier:</strong> <span style={{ textTransform: 'capitalize' }}>{ec.preferredTier}</span></div>
             )}
-            {ec.effectiveChoices && (
+            {ec.effectiveChoices && (ec.effectiveChoices.stay || ec.effectiveChoices.food || ec.effectiveChoices.transport) && (
               <div>
                 <strong>Effective Service Assumptions:</strong> Accommodation: {ec.effectiveChoices.stay} • Food: {ec.effectiveChoices.food} • Transport: {ec.effectiveChoices.transport}
               </div>
@@ -134,18 +134,50 @@ const PrintableItinerary = ({
       {weather && (
         <div className="print-section">
           <h2 className="print-section-title">Weather Information</h2>
-          <p className="print-text">
-            <strong>{weather.temp}</strong> ({weather.condition}) •{' '}
-            <em>
-              {weather.weatherType === 'forecast'
-                ? '5-Day OpenWeatherMap Forecast'
-                : weather.weatherType === 'current' || weather.source === 'live-api'
-                ? 'Current Live Weather'
-                : 'Estimated Seasonal Guidance'}
-            </em>
-            {weather.coverageNote ? ` — ${weather.coverageNote}` : ''}
-          </p>
-          {weather.advisory && <p className="print-text"><strong>Advisory:</strong> {weather.advisory}</p>}
+          {weather.weatherType === 'undecided' ? (
+            <p className="print-text">
+              Travel dates not finalized. Select your travel dates or approximate travel month to receive relevant weather guidance.
+              {weather.currentWeather?.temp !== null && weather.currentWeather?.temp !== undefined && (
+                <> (Current destination observation: {weather.currentWeather.temp}°C, {weather.currentWeather.condition})</>
+              )}
+            </p>
+          ) : weather.weatherType === 'seasonal-month' ? (
+            <p className="print-text">
+              <strong>{weather.seasonalSummary?.temp || weather.temp || 'Seasonal Estimate'}</strong>
+              {weather.seasonalSummary?.condition ? ` (${weather.seasonalSummary.condition})` : ''} •{' '}
+              <em>Seasonal Climate Guidance ({weather.travelMonth || 'Selected Month'})</em>
+              {weather.coverageNote ? ` — ${weather.coverageNote}` : ''}
+            </p>
+          ) : (
+            <p className="print-text">
+              <strong>{weather.temp && !String(weather.temp).includes('undefined') ? weather.temp : 'Unavailable'}</strong>{' '}
+              ({weather.condition || 'Unavailable'}) •{' '}
+              <em>
+                {weather.weatherType === 'forecast'
+                  ? '5-Day OpenWeatherMap Forecast'
+                  : weather.weatherType === 'current' || weather.source === 'live-api'
+                  ? 'Current Live Weather'
+                  : 'Estimated Seasonal Guidance'}
+              </em>
+              {weather.coverageNote ? ` — ${weather.coverageNote}` : ''}
+            </p>
+          )}
+          {weather.weatherType !== 'undecided' && weather.advisory && (
+            <p className="print-text"><strong>Advisory:</strong> {weather.advisory}</p>
+          )}
+          {Array.isArray(weather.tripWeather) && weather.tripWeather.length > 0 && (
+            <div style={{ marginTop: '0.4rem', fontSize: '0.78rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '0.35rem' }}>
+              {weather.tripWeather.map((d) => (
+                <div key={d.day} style={{ border: '1px solid #CBD5E1', borderRadius: '4px', padding: '0.25rem 0.4rem' }}>
+                  <strong>Day {d.day} ({d.date})</strong><br />
+                  {d.minTemp !== null && d.maxTemp !== null ? `${d.minTemp}°C–${d.maxTemp}°C` : 'N/A'} • {d.condition}
+                  {d.pop !== null && d.pop !== undefined ? ` • ${d.pop}% precip` : ''}
+                  <br />
+                  <em>{d.dataClassification === 'forecast' ? 'Forecast' : d.dataClassification === 'seasonal_estimate' ? 'Seasonal Estimate' : 'Unavailable'}</em>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -161,7 +193,7 @@ const PrintableItinerary = ({
                 <div key={idx} className="print-activity-card">
                   <div className="print-act-top">
                     <span><strong>[{act.time}] {act.title}</strong></span>
-                    <span className="print-act-cost">{formatActivityCostLabel(act)}</span>
+                    <span className="print-act-cost">{formatActivityCostLabel(act, curr)}</span>
                   </div>
                   {act.location && <div className="print-act-loc">Location: {act.location}</div>}
                   <div className="print-act-desc">{act.description}</div>
@@ -180,9 +212,14 @@ const PrintableItinerary = ({
           <div className="print-packing-grid">
             {checklist.map((item, idx) => (
               <div key={item.id || idx} className="print-packing-item">
-                <span>{item.completed ? '☑' : '☐'}</span>{' '}
-                <span>{item.item}</span>{' '}
+                <span>{item.completed || item.checked ? '☑' : '☐'}</span>{' '}
+                <span>{item.item || item.name}{item.quantity > 1 ? ` ×${item.quantity} ${item.quantityScope === 'group' ? 'per group' : 'per person'}` : ''}</span>{' '}
                 <em style={{ color: '#64748b' }}>({item.category})</em>
+                {Array.isArray(item.reasons) && item.reasons.length > 0 && (
+                  <div style={{ fontSize: '0.72rem', color: '#475569', marginLeft: '1.1rem' }}>
+                    {item.reasons[0]}
+                  </div>
+                )}
               </div>
             ))}
           </div>

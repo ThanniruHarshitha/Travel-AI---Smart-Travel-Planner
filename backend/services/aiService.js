@@ -379,6 +379,10 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
   const isPremiumLuxury = isEnhanced && effectiveTier === 'luxury';
 
   const itinerary = [];
+  let activityBudgetLeft =
+    !isEnhanced && allocation && allocation.hasMaxBudget && Number.isFinite(allocation.remainingActivityAllowance)
+      ? allocation.remainingActivityAllowance
+      : null;
 
   for (let i = 1; i <= daysCount; i++) {
     const dayTheme = destData?.themes[(i - 1) % destData.themes.length] || themePool[(i - 1) % themePool.length];
@@ -419,6 +423,45 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
         actTips = isPremiumLuxury
           ? `${gen.tips} Priority VIP booking & private chauffeur drop-off.`
           : gen.tips;
+      }
+
+      // Enforce remainingActivityAllowance in constrained procedural fallback via genuine substitution (never relabel paid attractions as Free)
+      if (activityBudgetLeft !== null) {
+        const numMatch = String(actCost || '').replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
+        const parsedAct = numMatch ? parseFloat(numMatch[0]) : 0;
+        if (parsedAct > activityBudgetLeft) {
+          const freeAlternatives = [
+            {
+              title: `${slot}: Public Promenade & Neighbourhood Walk (${geoCenter.normalized})`,
+              desc: `Take a self-guided walk through public streets, waterfronts, or local markets in ${geoCenter.normalized}.`,
+              loc: `Central Public Quarter, ${geoCenter.normalized}`,
+              cost: 'Free',
+              tips: 'Comfortable walking footwear recommended; no admission ticket required for public streets.'
+            },
+            {
+              title: `${slot}: Local Street Food & Tea Break (Included in Food Budget)`,
+              desc: `Pause for regional snacks or tea at a local eatery covered under your daily food allowance.`,
+              loc: `Local Market Area, ${geoCenter.normalized}`,
+              cost: 'Free',
+              tips: 'Covered by your daily food budget allowance.'
+            },
+            {
+              title: `${slot}: Sunset Viewpoint & Leisure Rest`,
+              desc: `Relax at a free public park, ghat, or scenic viewpoint and enjoy the evening atmosphere.`,
+              loc: `Public Scenic Point, ${geoCenter.normalized}`,
+              cost: 'Free',
+              tips: 'Arrive before dusk for pleasant views without entry fees.'
+            }
+          ];
+          const alt = freeAlternatives[(i + slotIdx) % freeAlternatives.length];
+          actTitle = alt.title;
+          actDesc = alt.desc;
+          actLoc = alt.loc;
+          actCost = alt.cost;
+          actTips = alt.tips;
+        } else {
+          activityBudgetLeft -= parsedAct;
+        }
       }
 
       // Attach coordinates for interactive map
@@ -640,7 +683,9 @@ async function generateTripPlan(params) {
     currency = 'INR',
     maxBudget = null,
     startDate = null,
-    endDate = null
+    endDate = null,
+    dateMode = null,
+    travelMonth = null
   } = params;
 
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
@@ -661,8 +706,10 @@ async function generateTripPlan(params) {
 
   // Fetch weather before itinerary synthesis so weather context can guide outdoor/indoor choices
   const weatherSnapshot = await getDestinationWeather(geo.normalized, {
+    dateMode,
     startDate,
     endDate,
+    travelMonth,
     duration: daysCount
   });
   const packingChecklist = generatePackingChecklist({
@@ -696,9 +743,20 @@ async function generateTripPlan(params) {
     };
   }
 
-  const weatherContextLine = weatherSnapshot
-    ? `- Weather Context (${weatherSnapshot.weatherType || 'estimate'}): ${weatherSnapshot.temp}, ${weatherSnapshot.condition}. ${weatherSnapshot.advisory || ''}`
+  const dayWeatherSummary = Array.isArray(weatherSnapshot?.tripWeather) && weatherSnapshot.tripWeather.length > 0
+    ? '\n  Day-Wise Weather:\n' + weatherSnapshot.tripWeather.map((d) =>
+        `  * Day ${d.day} (${d.date}): ${d.minTemp !== null ? `${d.minTemp}°C–${d.maxTemp}°C` : 'N/A'}, ${d.condition}${d.pop !== null ? `, max precip ${d.pop}%` : ''} [${d.dataClassification === 'forecast' ? 'Forecast' : d.dataClassification === 'seasonal_estimate' ? 'Seasonal Estimate - treat as uncertain' : 'Unavailable'}]`
+      ).join('\n')
     : '';
+
+  const weatherContextLine =
+    weatherSnapshot?.weatherType === 'undecided'
+      ? '- Weather Context: Travel dates are undecided; do NOT assume current weather, snow, or rainfall applies. For season-dependent activities (e.g., snowshoeing), phrase them conditionally with warmer-season alternatives (e.g., meadow walks).'
+      : weatherSnapshot?.weatherType === 'seasonal-month'
+      ? `- Weather Context (Seasonal Estimate for ${weatherSnapshot.travelMonth || 'selected month'} — uncertain planning guidance): ${weatherSnapshot.seasonalSummary?.temp || weatherSnapshot.temp}, ${weatherSnapshot.seasonalSummary?.condition || weatherSnapshot.condition}.`
+      : weatherSnapshot
+      ? `- Weather Context (${weatherSnapshot.weatherType || 'estimate'}): ${weatherSnapshot.temp}, ${weatherSnapshot.condition}. ${weatherSnapshot.advisory || ''}${dayWeatherSummary}\n  (Prefer indoor alternatives on rainy/severe days without exceeding budget.)`
+      : '';
 
   const ctx = {
     geo,
@@ -991,7 +1049,21 @@ Strict Requirements:
 
   // Fallback: Built-in Procedural Dual Synthesis Engine
   console.log(`[AI Service] Using Procedural Synthesis Fallback Engine for ${destination}`);
-  const proceduralResult = synthesizeItinerary(params);
+  const proceduralResult = synthesizeItinerary({ ...params, adaptiveAllocation });
+  if (parsedMaxBudget && proceduralResult.strictPlan?.estimatedCost?.max > parsedMaxBudget) {
+    return {
+      constructionFailed: true,
+      infeasible: false,
+      reason: `Unable to construct a compliant ${daysCount}-day itinerary within ${currSym}${parsedMaxBudget} despite budget-constrained optimization.`,
+      maxBudget: parsedMaxBudget,
+      currency: currCode,
+      currencySymbol: currSym,
+      strictPlan: null,
+      enhancedPlan: null,
+      weatherSnapshot,
+      packingChecklist
+    };
+  }
   proceduralResult.weatherSnapshot = weatherSnapshot;
   proceduralResult.packingChecklist = generatePackingChecklist({
     destination: geo.normalized,

@@ -97,10 +97,21 @@ const TripSchema = new mongoose.Schema({
     lng: Number
   },
   startDate: {
-    type: Date
+    type: Date,
+    default: null
   },
   endDate: {
-    type: Date
+    type: Date,
+    default: null
+  },
+  dateMode: {
+    type: String,
+    enum: ['exact', 'month', 'undecided', null],
+    default: null
+  },
+  travelMonth: {
+    type: String,
+    default: null
   },
   duration: {
     type: Number,

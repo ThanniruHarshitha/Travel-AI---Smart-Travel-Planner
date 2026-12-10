@@ -18,6 +18,7 @@ import {
   getCurrencyCode,
   isValidFiniteNumber
 } from '../utils/budgetFormatters';
+import { parseNaturalPrompt as parseNaturalPromptText } from '../utils/promptParser';
 import { 
   Compass, 
   MapPin, 
@@ -110,6 +111,10 @@ const TripPlanner = () => {
   const [interests, setInterests] = useState(['Culture & History', 'Food & Gastronomy']);
   const [customInterestInput, setCustomInterestInput] = useState('');
   const [currency, setCurrency] = useState('INR'); // Default to Indian Rupee
+  const [dateMode, setDateMode] = useState('undecided'); // 'exact' | 'month' | 'undecided'
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [travelMonth, setTravelMonth] = useState('');
 
   // Execution & Dual-Plan state
   const [isGenerating, setIsGenerating] = useState(false);
@@ -171,80 +176,7 @@ const TripPlanner = () => {
       return;
     }
 
-    const detected = {};
-
-    // 1. Destination Extraction
-    const destMatch = popularDestinations.find((d) => 
-      new RegExp(`\\b${d}\\b`, 'i').test(text)
-    );
-    if (destMatch) {
-      detected.destination = destMatch;
-    } else {
-      const toMatch = text.match(/\b(?:to|visit|in)\s+([A-Za-z\s]+?)(?=\s+(?:for|under|with|including|\d|\.|$))/i);
-      if (toMatch && toMatch[1].trim().length > 2) {
-        detected.destination = toMatch[1].trim();
-      }
-    }
-
-    // 2. Duration Extraction
-    const durMatch = text.match(/(\d+)\s*(?:-|to)?\s*(?:day|days|d|night|nights)/i);
-    if (durMatch && durMatch[1]) {
-      const d = parseInt(durMatch[1], 10);
-      if (d >= 1 && d <= 14) detected.duration = d;
-    }
-
-    // 3. Traveler Count Extraction
-    const countMatch = text.match(/(\d+)\s*(?:member|members|people|traveler|travelers|person|persons|pax)/i);
-    if (countMatch && countMatch[1]) {
-      const c = parseInt(countMatch[1], 10);
-      if (c >= 1 && c <= 50) {
-        detected.travelerCount = c;
-        if (c === 1) detected.travelers = 'solo';
-        else if (c === 2) detected.travelers = 'couple';
-        else if (c >= 3) detected.travelers = 'friends';
-      }
-    } else if (/\bcouple\b/i.test(text)) {
-      detected.travelerCount = 2;
-      detected.travelers = 'couple';
-    } else if (/\bsolo\b/i.test(text)) {
-      detected.travelerCount = 1;
-      detected.travelers = 'solo';
-    } else if (/\bfamily\b/i.test(text)) {
-      detected.travelerCount = 4;
-      detected.travelers = 'family';
-    }
-
-    // 4. Budget Extraction
-    const budgetMatch = text.match(/(?:₹|rs\.?|inr|budget\s*of|under)\s*([0-9,]+(?:\s*(?:k|thousand|lakh|lac))?)/i);
-    if (budgetMatch && budgetMatch[1]) {
-      let raw = budgetMatch[1].toLowerCase().replace(/,/g, '').trim();
-      let amount = 0;
-      if (raw.includes('k') || raw.includes('thousand')) {
-        amount = parseFloat(raw) * 1000;
-      } else if (raw.includes('lakh') || raw.includes('lac')) {
-        amount = parseFloat(raw) * 100000;
-      } else {
-        amount = parseFloat(raw);
-      }
-      if (amount > 0) {
-        detected.maxBudget = amount;
-        detected.budget = amount < 8000 ? 'budget' : amount < 25000 ? 'moderate' : 'luxury';
-      }
-    }
-
-    // 5. Activity/Interests Extraction
-    const matchedInterests = [];
-    if (/beach|sea|coast/i.test(text)) matchedInterests.push('Beach & Coastal Leisure');
-    if (/food|seafood|culinary|eat/i.test(text)) matchedInterests.push('Food & Gastronomy');
-    if (/culture|heritage|temple|monument/i.test(text)) matchedInterests.push('Culture & History');
-    if (/sport|scuba|adventure|trek/i.test(text)) matchedInterests.push('Outdoor Adventure');
-    if (/nightlife|party|pub|club/i.test(text)) matchedInterests.push('Nightlife & Social');
-    if (/wellness|relax|spa|ayurveda/i.test(text)) matchedInterests.push('Relaxation & Wellness');
-
-    if (matchedInterests.length > 0) {
-      detected.interests = matchedInterests;
-    }
-
+    const detected = parseNaturalPromptText(text, { currentCurrency: currency });
     setParsedMeta(detected);
 
     // Synchronize to form state
@@ -252,8 +184,13 @@ const TripPlanner = () => {
     if (detected.duration) setDuration(detected.duration);
     if (detected.travelerCount) setTravelerCount(detected.travelerCount);
     if (detected.travelers) setTravelers(detected.travelers);
+    if (detected.currency) setCurrency(detected.currency);
     if (detected.maxBudget) setMaxBudget(detected.maxBudget.toString());
     if (detected.budget) setBudget(detected.budget);
+    if (detected.dateMode) setDateMode(detected.dateMode);
+    if (detected.startDate) setStartDate(detected.startDate);
+    if (detected.endDate) setEndDate(detected.endDate);
+    if (detected.travelMonth) setTravelMonth(detected.travelMonth);
     if (detected.interests) {
       setInterests((prev) => Array.from(new Set([...prev, ...detected.interests])));
     }
@@ -323,7 +260,11 @@ const TripPlanner = () => {
           travelerCount: Number(travelerCount),
           maxBudget: maxBudget ? parseFloat(maxBudget) : undefined,
           interests,
-          currency
+          currency,
+          dateMode,
+          startDate: dateMode === 'exact' ? startDate : undefined,
+          endDate: dateMode === 'exact' ? endDate : undefined,
+          travelMonth: dateMode === 'month' ? travelMonth : undefined
         },
         token
       );
@@ -376,7 +317,11 @@ const TripPlanner = () => {
         sources: dualPlanData.sources || [],
         weatherSnapshot: dualPlanData.weatherSnapshot || null,
         packingChecklist: dualPlanData.packingChecklist || [],
-        coordinates: dualPlanData.coordinates || null
+        coordinates: dualPlanData.coordinates || null,
+        dateMode: dualPlanData.dateMode || dateMode,
+        startDate: dualPlanData.startDate || (dateMode === 'exact' ? startDate : null),
+        endDate: dualPlanData.endDate || (dateMode === 'exact' ? endDate : null),
+        travelMonth: dualPlanData.travelMonth || (dateMode === 'month' ? travelMonth : null)
       };
 
       const saveResponse = await saveTripAPI(payloadToSave, token);
@@ -837,6 +782,79 @@ const TripPlanner = () => {
                   </div>
                 </div>
 
+                {/* Travel Dates Mode */}
+                <div className="form-group" style={{ marginTop: '1.5rem' }}>
+                  <label className="form-label">Travel Dates</label>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                    {[
+                      { id: 'undecided', label: 'Dates Undecided' },
+                      { id: 'exact', label: 'Exact Dates' },
+                      { id: 'month', label: 'Approximate Month' }
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setDateMode(m.id)}
+                        className={`btn ${dateMode === m.id ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ width: 'auto', padding: '0.45rem 0.9rem', fontSize: '0.85rem' }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {dateMode === 'exact' && (
+                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Start Date</label>
+                        <input
+                          type="date"
+                          className="form-input"
+                          min={new Date().toISOString().slice(0, 10)}
+                          value={startDate}
+                          onChange={(e) => {
+                            const s = e.target.value;
+                            setStartDate(s);
+                            if (s && endDate) {
+                              const diff = Math.round((new Date(endDate) - new Date(s)) / 86400000) + 1;
+                              if (diff >= 1 && diff <= 14) setDuration(diff);
+                            }
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>End Date</label>
+                        <input
+                          type="date"
+                          className="form-input"
+                          min={startDate || new Date().toISOString().slice(0, 10)}
+                          value={endDate}
+                          onChange={(e) => {
+                            const ed = e.target.value;
+                            setEndDate(ed);
+                            if (startDate && ed) {
+                              const diff = Math.round((new Date(ed) - new Date(startDate)) / 86400000) + 1;
+                              if (diff >= 1 && diff <= 14) setDuration(diff);
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {dateMode === 'month' && (
+                    <div>
+                      <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Expected Travel Month</label>
+                      <input
+                        type="month"
+                        className="form-input"
+                        min={new Date().toISOString().slice(0, 7)}
+                        value={travelMonth}
+                        onChange={(e) => setTravelMonth(e.target.value)}
+                        style={{ maxWidth: '220px' }}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 {/* Duration Slider */}
                 <div className="form-group" style={{ marginTop: '1.75rem' }}>
                   <label className="form-label">
@@ -930,6 +948,7 @@ const TripPlanner = () => {
                         placeholder="e.g. 25000"
                         value={maxBudget}
                         onChange={(e) => setMaxBudget(e.target.value)}
+                        onWheel={(e) => e.currentTarget.blur()}
                         className="form-input"
                         style={{ width: '130px', padding: '0.35rem 0.6rem', fontSize: '0.85rem' }}
                         id="max-budget-input"

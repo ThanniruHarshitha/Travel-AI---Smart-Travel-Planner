@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { CloudSun, Droplets, Wind, AlertCircle, Shirt } from 'lucide-react';
+import { CloudSun, Droplets, Wind, AlertCircle, Thermometer, Calendar } from 'lucide-react';
 import { fetchWeatherAPI } from '../services/api';
 
 const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
@@ -28,13 +28,8 @@ const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
       }
     };
 
-    if (destination) {
-      loadWeather();
-    }
-
-    return () => {
-      isMounted = false;
-    };
+    if (destination) loadWeather();
+    return () => { isMounted = false; };
   }, [destination, initialData]);
 
   if (loading) {
@@ -48,75 +43,147 @@ const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
     );
   }
 
-  if (error || !weather) {
-    return null;
-  }
+  if (error || !weather) return null;
+
+  const cw = weather.currentWeather || null;
+  const tripDays = Array.isArray(weather.tripWeather) ? weather.tripWeather : [];
 
   return (
     <div className="weather-widget-card">
+      {/* Section A: Current Destination Weather */}
       <div className="weather-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <CloudSun size={24} color="#F59E0B" />
+          {cw?.icon ? (
+            <img
+              src={`https://openweathermap.org/img/wn/${cw.icon}@2x.png`}
+              alt={cw.condition || 'Weather'}
+              style={{ width: 38, height: 38 }}
+            />
+          ) : (
+            <CloudSun size={24} color="#F59E0B" />
+          )}
           <div>
             <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>
-              Weather & Travel Radar: {weather.destination || destination}
+              Current Weather: {weather.destination || destination}
             </h4>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              {weather.weatherType === 'forecast'
+              {cw
+                ? `Current Destination Weather (not necessarily trip weather) • Updated ${new Date(cw.observationTimestamp || weather.retrievedAt).toLocaleString()}`
+                : weather.weatherType === 'forecast'
                 ? '5-Day OpenWeatherMap Forecast'
-                : weather.weatherType === 'current' || weather.source === 'live-api'
-                ? 'Current Live Weather'
                 : 'Estimated Seasonal Guidance'}
-              {weather.coverageNote ? ` • ${weather.coverageNote}` : ''}
             </span>
           </div>
         </div>
         <div className="weather-temp-badge">
-          {weather.temp}
+          {cw?.temp !== null && cw?.temp !== undefined ? `${cw.temp}°C` : (weather.temp || 'N/A')}
         </div>
       </div>
 
       <div className="weather-grid">
         <div className="weather-pill">
           <CloudSun size={14} color="#38BDF8" />
-          <span>{weather.condition}</span>
+          <span>{cw?.condition || weather.condition || 'Unavailable'}</span>
         </div>
-        {weather.precipitation && (
+        {cw?.feelsLike !== null && cw?.feelsLike !== undefined && (
           <div className="weather-pill">
-            <Droplets size={14} color="#60A5FA" />
-            <span>{weather.precipitation}</span>
+            <Thermometer size={14} color="#F59E0B" />
+            <span>Feels like: {cw.feelsLike}°C</span>
           </div>
         )}
-        {weather.humidity && (
+        {(cw?.humidity !== null && cw?.humidity !== undefined ? `${cw.humidity}%` : weather.humidity) && (
           <div className="weather-pill">
             <Droplets size={14} color="#34D399" />
-            <span>Humidity: {weather.humidity}</span>
+            <span>Humidity: {cw?.humidity !== null && cw?.humidity !== undefined ? `${cw.humidity}%` : weather.humidity}</span>
           </div>
         )}
-        {weather.wind && (
+        {(cw?.windSpeed !== null && cw?.windSpeed !== undefined ? `${cw.windSpeed} km/h` : weather.wind) && (
           <div className="weather-pill">
             <Wind size={14} color="#A78BFA" />
-            <span>Wind: {weather.wind}</span>
+            <span>Wind: {cw?.windSpeed !== null && cw?.windSpeed !== undefined ? `${cw.windSpeed} km/h` : weather.wind}</span>
           </div>
         )}
       </div>
 
-      {weather.advisory && (
-        <div className="weather-advisory-box">
-          <AlertCircle size={15} color="#F59E0B" style={{ flexShrink: 0, marginTop: '2px' }} />
-          <span><strong>Travel Advisory:</strong> {weather.advisory}</span>
+      {/* Section B: Weather During Your Trip (Day-Wise or Mode Guidance) */}
+      {tripDays.length === 0 && (weather.weatherType === 'undecided' || weather.weatherType === 'seasonal-month') && (
+        <div style={{ marginTop: '0.9rem', paddingTop: '0.8rem', borderTop: '1px solid rgba(255,255,255,0.08)', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.35rem', fontWeight: 600 }}>
+            <Calendar size={15} color="#38BDF8" />
+            <span>
+              {weather.weatherType === 'seasonal-month'
+                ? `Seasonal Climate Guidance (${weather.travelMonth || 'Selected Month'})`
+                : 'Trip Weather Guidance'}
+            </span>
+          </div>
+          {weather.weatherType === 'seasonal-month' && weather.seasonalSummary && (
+            <div style={{ marginBottom: '0.3rem' }}>
+              Typical Conditions: <strong>{weather.seasonalSummary.temp}</strong> • {weather.seasonalSummary.condition}
+            </div>
+          )}
+          <div style={{ color: 'var(--text-muted)' }}>{weather.coverageNote}</div>
+        </div>
+      )}
+      {tripDays.length > 0 && (
+        <div style={{ marginTop: '0.9rem', paddingTop: '0.8rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.55rem', fontSize: '0.85rem', fontWeight: 600 }}>
+            <Calendar size={15} color="#38BDF8" />
+            <span>Weather During Your Trip ({tripDays.length} {tripDays.length === 1 ? 'Day' : 'Days'})</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0.55rem' }}>
+            {tripDays.map((d) => (
+              <div
+                key={d.day}
+                style={{
+                  background: 'rgba(15, 23, 42, 0.5)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  borderRadius: '8px',
+                  padding: '0.55rem 0.65rem',
+                  fontSize: '0.78rem'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                  <strong>Day {d.day}</strong>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>{d.date}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.2rem' }}>
+                  {d.icon && (
+                    <img
+                      src={`https://openweathermap.org/img/wn/${d.icon}.png`}
+                      alt={d.condition || ''}
+                      style={{ width: 24, height: 24 }}
+                    />
+                  )}
+                  <span style={{ fontWeight: 600 }}>
+                    {d.minTemp !== null && d.maxTemp !== null ? `${d.minTemp}°–${d.maxTemp}°C` : 'N/A'}
+                  </span>
+                </div>
+                <div style={{ color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>{d.condition || 'Unavailable'}</div>
+                {d.pop !== null && d.pop !== undefined && (
+                  <div style={{ color: '#60A5FA', fontSize: '0.72rem' }}>Precip: {d.pop}%</div>
+                )}
+                <div style={{ marginTop: '0.25rem', fontSize: '0.68rem', color: d.dataClassification === 'forecast' ? '#34D399' : '#FBBF24' }}>
+                  {d.dataClassification === 'forecast'
+                    ? (d.isPartial ? 'Partial Forecast' : 'Forecast')
+                    : d.dataClassification === 'seasonal_estimate'
+                    ? 'Seasonal Estimate'
+                    : 'Unavailable'}
+                </div>
+              </div>
+            ))}
+          </div>
+          {weather.coverageNote && (
+            <div style={{ marginTop: '0.5rem', fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+              {weather.coverageNote}
+            </div>
+          )}
         </div>
       )}
 
-      {Array.isArray(weather.clothing) && weather.clothing.length > 0 && (
-        <div className="weather-clothing-row">
-          <Shirt size={14} color="#FF6B00" style={{ flexShrink: 0, marginTop: '3px' }} />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Pack:</span>
-            {weather.clothing.map((item, idx) => (
-              <span key={idx} className="clothing-chip">{item}</span>
-            ))}
-          </div>
+      {weather.advisory && (
+        <div className="weather-advisory">
+          <AlertCircle size={14} color="#F59E0B" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>{weather.advisory}</span>
         </div>
       )}
     </div>

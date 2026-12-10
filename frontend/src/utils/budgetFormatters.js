@@ -213,8 +213,9 @@ export function validateActivityCostInput(costStr, currency = 'INR') {
  * - "Included in transport budget" for ordinary local transit covered by transport allowance
  * - "<cost> estimated activity cost" for separately charged activities
  */
-export function formatActivityCostLabel(act) {
+export function formatActivityCostLabel(act, currency = 'INR') {
   const raw = String(act?.estimatedCost ?? '').trim();
+  const sym = currency === 'USD' ? '$' : '₹';
   const text = `${act?.title || ''} ${act?.description || ''}`.toLowerCase();
   const isZeroOrFree =
     !raw ||
@@ -231,5 +232,6 @@ export function formatActivityCostLabel(act) {
     return 'Free';
   }
 
-  return `${raw} estimated activity cost`;
+  const formatted = /^[0-9.,]+$/.test(raw) ? `${sym}${raw}` : raw;
+  return `${formatted} estimated activity cost`;
 }

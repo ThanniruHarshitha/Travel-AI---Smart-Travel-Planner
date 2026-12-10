@@ -1,31 +1,213 @@
 /**
- * Smart Packing Checklist Generator (Module 5)
- * Deterministically constructs categorized packing lists based on destination,
- * duration, weather, interests, and planned itinerary activities,
- * while preserving completion state and custom user items.
+ * Smart Multi-Day Weather-Aware Packing Checklist Generator (Module 5 — Stage 2)
+ * Deterministically builds explainable, semantically deduplicated packing lists
+ * across all trip days, travel-date modes, planned activities, duration, and group size.
  */
+
+const PACKING_THRESHOLDS = {
+  coldMaxC: 15,
+  veryColdMaxC: 5,
+  hotMinC: 30,
+  rainPopMin: 40,
+  windMinKmh: 30
+};
+
+/**
+ * Aggregates day-wise weatherSnapshot into a structured multi-day profile.
+ * Never fabricates missing measurements or uses unrelated currentWeather for undecided trips.
+ */
+function buildTripWeatherProfile(weather) {
+  if (!weather || typeof weather !== 'object') {
+    return {
+      mode: 'unavailable',
+      lowestMinTemp: null,
+      highestMaxTemp: null,
+      coldDays: [],
+      veryColdDays: [],
+      hotDays: [],
+      rainDays: [],
+      snowDays: [],
+      windyDays: [],
+      maxPop: null,
+      forecastDays: [],
+      seasonalDays: [],
+      unavailableDays: [],
+      hasSeasonalUncertainty: false,
+      summaryNote: 'Weather data is unavailable; showing essential and activity-based recommendations.'
+    };
+  }
+
+  const mode = weather.dateMode || (weather.weatherType === 'undecided' ? 'undecided' : weather.weatherType === 'seasonal-month' ? 'month' : 'exact');
+  if (mode === 'undecided' || weather.weatherType === 'undecided') {
+    return {
+      mode: 'undecided',
+      lowestMinTemp: null,
+      highestMaxTemp: null,
+      coldDays: [],
+      veryColdDays: [],
+      hotDays: [],
+      rainDays: [],
+      snowDays: [],
+      windyDays: [],
+      maxPop: null,
+      forecastDays: [],
+      seasonalDays: [],
+      unavailableDays: [],
+      hasSeasonalUncertainty: false,
+      summaryNote: 'Weather-specific recommendations are unavailable until your travel dates or expected month are selected.'
+    };
+  }
+
+  if (mode === 'month' || weather.weatherType === 'seasonal-month') {
+    const sum = weather.seasonalSummary || {};
+    const condText = `${sum.condition || weather.condition || ''} ${sum.advisory || weather.advisory || ''}`.toLowerCase();
+    const nums = String(sum.temp || weather.temp || '').match(/-?\d+/g)?.map(Number) || [];
+    const minT = nums.length > 0 ? Math.min(...nums) : null;
+    const maxT = nums.length > 0 ? Math.max(...nums) : null;
+    return {
+      mode: 'month',
+      travelMonth: weather.travelMonth || null,
+      lowestMinTemp: minT,
+      highestMaxTemp: maxT,
+      coldDays: minT !== null && minT <= PACKING_THRESHOLDS.coldMaxC ? ['seasonal'] : [],
+      veryColdDays: minT !== null && minT <= PACKING_THRESHOLDS.veryColdMaxC ? ['seasonal'] : [],
+      hotDays: maxT !== null && maxT >= PACKING_THRESHOLDS.hotMinC ? ['seasonal'] : [],
+      rainDays: /rain|shower|drizzle|monsoon|thunderstorm/i.test(condText) ? ['seasonal'] : [],
+      snowDays: /snow/i.test(condText) ? ['seasonal'] : [],
+      windyDays: [],
+      maxPop: null,
+      forecastDays: [],
+      seasonalDays: ['seasonal'],
+      unavailableDays: [],
+      hasSeasonalUncertainty: true,
+      summaryNote: `Seasonal guidance used for ${weather.travelMonth || 'your selected month'}; exact daily forecasts are not yet available.`
+    };
+  }
+
+  const tripDays = Array.isArray(weather.tripWeather) ? weather.tripWeather : [];
+  if (tripDays.length === 0) {
+    // Legacy weather snapshot compatibility
+    const condText = `${weather.condition || ''} ${weather.precipitation || ''} ${weather.advisory || ''}`.toLowerCase();
+    const nums = String(weather.temp || '').match(/-?\d+/g)?.map(Number) || [];
+    const minT = nums.length > 0 ? Math.min(...nums) : null;
+    const maxT = nums.length > 0 ? Math.max(...nums) : null;
+    return {
+      mode: 'legacy',
+      lowestMinTemp: minT,
+      highestMaxTemp: maxT,
+      coldDays: (minT !== null && minT <= PACKING_THRESHOLDS.coldMaxC) || /cold|alpine|brisk/i.test(condText) ? [1] : [],
+      veryColdDays: minT !== null && minT <= PACKING_THRESHOLDS.veryColdMaxC ? [1] : [],
+      hotDays: (maxT !== null && maxT >= PACKING_THRESHOLDS.hotMinC) || /hot|warm sun/i.test(condText) ? [1] : [],
+      rainDays: /rain|shower|drizzle|monsoon|thunderstorm/i.test(condText) ? [1] : [],
+      snowDays: /snow/i.test(condText) ? [1] : [],
+      windyDays: [],
+      maxPop: null,
+      forecastDays: [],
+      seasonalDays: [1],
+      unavailableDays: [],
+      hasSeasonalUncertainty: true,
+      summaryNote: 'Based on stored weather snapshot.'
+    };
+  }
+
+  const coldDays = [];
+  const veryColdDays = [];
+  const hotDays = [];
+  const rainDays = [];
+  const snowDays = [];
+  const windyDays = [];
+  const forecastDays = [];
+  const seasonalDays = [];
+  const unavailableDays = [];
+  let lowestMinTemp = null;
+  let highestMaxTemp = null;
+  let maxPop = null;
+
+  for (const d of tripDays) {
+    const dayNum = d.day;
+    if (d.dataClassification === 'forecast') forecastDays.push(dayNum);
+    else if (d.dataClassification === 'seasonal_estimate') seasonalDays.push(dayNum);
+    else unavailableDays.push(dayNum);
+
+    if (typeof d.minTemp === 'number') {
+      lowestMinTemp = lowestMinTemp === null ? d.minTemp : Math.min(lowestMinTemp, d.minTemp);
+      if (d.minTemp <= PACKING_THRESHOLDS.coldMaxC) coldDays.push(dayNum);
+      if (d.minTemp <= PACKING_THRESHOLDS.veryColdMaxC) veryColdDays.push(dayNum);
+    }
+    if (typeof d.maxTemp === 'number') {
+      highestMaxTemp = highestMaxTemp === null ? d.maxTemp : Math.max(highestMaxTemp, d.maxTemp);
+      if (d.maxTemp >= PACKING_THRESHOLDS.hotMinC) hotDays.push(dayNum);
+    }
+    if (typeof d.pop === 'number') {
+      maxPop = maxPop === null ? d.pop : Math.max(maxPop, d.pop);
+    }
+    const cond = String(d.condition || '').toLowerCase();
+    if (/rain|thunderstorm|drizzle|shower/.test(cond) || (typeof d.pop === 'number' && d.pop >= PACKING_THRESHOLDS.rainPopMin) || d.rainfall) {
+      rainDays.push(dayNum);
+    }
+    if (/snow/.test(cond) || d.snowfall) {
+      snowDays.push(dayNum);
+    }
+    if (typeof d.windSpeed === 'number' && d.windSpeed >= PACKING_THRESHOLDS.windMinKmh) {
+      windyDays.push(dayNum);
+    }
+  }
+
+  return {
+    mode: 'exact',
+    lowestMinTemp,
+    highestMaxTemp,
+    coldDays,
+    veryColdDays,
+    hotDays,
+    rainDays,
+    snowDays,
+    windyDays,
+    maxPop,
+    forecastDays,
+    seasonalDays,
+    unavailableDays,
+    hasSeasonalUncertainty: seasonalDays.length > 0,
+    summaryNote:
+      seasonalDays.length > 0 && forecastDays.length > 0
+        ? `Forecast covers Days ${forecastDays.join(', ')}; seasonal guidance used for Days ${seasonalDays.join(', ')}.`
+        : forecastDays.length > 0
+        ? `Weather-tailored using forecast across ${forecastDays.length} trip day(s).`
+        : 'Seasonal guidance used because trip dates are outside forecast coverage.'
+  };
+}
 
 function mergePackingChecklist(existingChecklist = [], generatedChecklist = []) {
   const existingList = Array.isArray(existingChecklist) ? existingChecklist : [];
-  const completedById = new Set();
-  const completedByText = new Set();
+  const existingByCanonical = new Map();
+  const existingById = new Map();
+  const existingByText = new Map();
   const customItems = [];
 
   existingList.forEach((entry) => {
     if (!entry || !entry.item) return;
-    if (entry.completed) {
-      if (entry.id) completedById.add(entry.id);
-      completedByText.add(String(entry.item).trim().toLowerCase());
-    }
-    if (String(entry.id || '').startsWith('custom-')) {
-      customItems.push(entry);
+    const isChecked = Boolean(entry.completed || entry.checked);
+    if (entry.canonicalId) existingByCanonical.set(entry.canonicalId, { ...entry, isChecked });
+    if (entry.id) existingById.set(entry.id, { ...entry, isChecked });
+    existingByText.set(String(entry.item).trim().toLowerCase(), { ...entry, isChecked });
+    if (entry.isCustom || String(entry.id || '').startsWith('custom-')) {
+      customItems.push({ ...entry, isCustom: true, completed: isChecked, checked: isChecked });
     }
   });
 
-  const merged = generatedChecklist.map((g) => ({
-    ...g,
-    completed: completedById.has(g.id) || completedByText.has(String(g.item).trim().toLowerCase())
-  }));
+  const merged = generatedChecklist.map((g) => {
+    const match =
+      (g.canonicalId && existingByCanonical.get(g.canonicalId)) ||
+      existingById.get(g.id) ||
+      existingByText.get(String(g.item).trim().toLowerCase());
+    const isChecked = match ? match.isChecked : false;
+    return {
+      ...g,
+      quantity: match?.userQuantity ?? g.quantity,
+      completed: isChecked,
+      checked: isChecked
+    };
+  });
 
   const seenText = new Set(merged.map((m) => String(m.item).trim().toLowerCase()));
   customItems.forEach((c) => {
@@ -39,19 +221,28 @@ function mergePackingChecklist(existingChecklist = [], generatedChecklist = []) 
   return merged;
 }
 
+function formatDayList(days) {
+  const nums = days.filter((d) => typeof d === 'number');
+  if (nums.length === 0) return '';
+  if (nums.length === 1) return `Day ${nums[0]}`;
+  return `Days ${nums.slice(0, -1).join(', ')} and ${nums[nums.length - 1]}`;
+}
+
 function generatePackingChecklist({
   destination = '',
   country = '',
   duration = 3,
   travelers = 'solo',
+  travelerCount = 1,
   interests = [],
   weather = null,
   itinerary = null,
   existingChecklist = null
 }) {
-  const destLower = `${destination || ''} ${country || ''}`.toLowerCase();
   const interestList = Array.isArray(interests) ? interests : [];
   const days = Math.max(parseInt(duration, 10) || 3, 1);
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const scope = count > 1 ? 'group' : 'per_person';
 
   const activityText = Array.isArray(itinerary)
     ? itinerary
@@ -61,114 +252,142 @@ function generatePackingChecklist({
         .toLowerCase()
     : '';
 
-  const checklist = [
-    // 1. Documents & Money
-    { id: 'doc-1', item: 'Government Photo ID / Passport & Aadhaar', category: 'Documents', completed: false },
-    { id: 'doc-2', item: 'Flight / Train / Bus e-Tickets & Hotel Confirmations', category: 'Documents', completed: false },
-    { id: 'doc-3', item: 'UPI-enabled Phone & Emergency Cash (₹1,500 - ₹3,000)', category: 'Documents', completed: false },
-    { id: 'doc-4', item: 'Debit / Credit Cards (Enable contactless & travel mode)', category: 'Documents', completed: false },
+  const profile = buildTripWeatherProfile(weather);
+  const itemMap = new Map();
 
-    // 2. Electronics & Gadgets
-    { id: 'elec-1', item: 'Smartphone & Fast Charger', category: 'Electronics', completed: false },
-    { id: 'elec-2', item: 'High-Capacity Power Bank (10,000 - 20,000 mAh)', category: 'Electronics', completed: false },
-    { id: 'elec-3', item: 'Earphones / Noise-canceling headphones', category: 'Electronics', completed: false },
-
-    // 3. Toiletries & Medical
-    { id: 'toil-1', item: 'Travel-size Toothbrush, Toothpaste & Floss', category: 'Toiletries', completed: false },
-    { id: 'toil-2', item: 'SPF 50+ Broad Spectrum Sunscreen & Lip Balm', category: 'Toiletries', completed: false },
-    { id: 'toil-3', item: 'Basic First Aid & Meds (Paracetamol, Antacid, Band-aids, ORS)', category: 'Toiletries', completed: false },
-    { id: 'toil-4', item: 'Hand Sanitizer & Pocket Wet Wipes', category: 'Toiletries', completed: false },
-
-    // 4. Apparel (Standard based on days)
-    { id: 'app-1', item: `${days + 1} Sets of Innerwear & Quick-Dry Undergarments`, category: 'Clothing', completed: false },
-    { id: 'app-2', item: `${Math.min(days, 7)} Casual T-Shirts / Shirts / Tops`, category: 'Clothing', completed: false },
-    { id: 'app-3', item: 'Comfortable Jeans / Chinos / Trek Pants (2 pairs)', category: 'Clothing', completed: false },
-    { id: 'app-4', item: 'Worn-in walking sneakers / sports shoes', category: 'Clothing', completed: false },
-    { id: 'app-5', item: 'Sleepwear / Loungewear', category: 'Clothing', completed: false }
-  ];
-
-  // Weather-driven deterministic rules (only when weather data is available)
-  if (weather && typeof weather === 'object') {
-    const condText = `${weather.condition || ''} ${weather.precipitation || ''} ${weather.advisory || ''}`.toLowerCase();
-    const tempNums = String(weather.temp || '').match(/-?\d+/g)?.map(Number) || [];
-    const minTemp = tempNums.length > 0 ? Math.min(...tempNums) : null;
-    const maxTemp = tempNums.length > 0 ? Math.max(...tempNums) : null;
-
-    if (/rain|shower|drizzle|monsoon|thunderstorm/i.test(condText)) {
-      checklist.push(
-        { id: 'wx-rain-1', item: 'Compact Umbrella or Waterproof Raincoat / Poncho', category: 'Gear', completed: false },
-        { id: 'wx-rain-2', item: 'Waterproof Bag / Rain Cover for Electronics', category: 'Accessories', completed: false }
-      );
+  const addItem = ({
+    id,
+    canonicalId,
+    item,
+    category,
+    quantity = 1,
+    quantityScope = 'per_person',
+    priority = 'recommended',
+    reason,
+    recommendedForDays = [],
+    recommendationSource = 'essential'
+  }) => {
+    const key = canonicalId || item.trim().toLowerCase();
+    if (itemMap.has(key)) {
+      const existing = itemMap.get(key);
+      if (reason && !existing.reasons.includes(reason)) existing.reasons.push(reason);
+      for (const d of recommendedForDays) {
+        if (typeof d === 'number' && !existing.recommendedForDays.includes(d)) {
+          existing.recommendedForDays.push(d);
+        }
+      }
+      if (priority === 'essential') existing.priority = 'essential';
+      existing.quantity = Math.max(existing.quantity, quantity);
+      return;
     }
-    if ((minTemp !== null && minTemp <= 15) || /cold|alpine|snow|brisk/i.test(condText)) {
-      checklist.push(
-        { id: 'wx-cold-1', item: 'Thermal Base Layers & Warm Fleece / Jacket', category: 'Clothing', completed: false },
-        { id: 'wx-cold-2', item: 'Woolen Beanie & Insulated Gloves', category: 'Clothing', completed: false }
-      );
-    }
-    if ((maxTemp !== null && maxTemp >= 30) || /hot|warm sun|high uv/i.test(condText)) {
-      checklist.push(
-        { id: 'wx-hot-1', item: 'Wide-Brim Sun Hat / Cap & UV Sunglasses', category: 'Accessories', completed: false },
-        { id: 'wx-hot-2', item: 'Reusable Insulated Water Bottle (1L)', category: 'Gear', completed: false }
-      );
-    }
+    itemMap.set(key, {
+      id,
+      canonicalId: key,
+      item,
+      name: item,
+      category,
+      quantity,
+      quantityScope,
+      completed: false,
+      checked: false,
+      isCustom: false,
+      priority,
+      reasons: reason ? [reason] : [],
+      recommendedForDays: recommendedForDays.filter((d) => typeof d === 'number'),
+      recommendationSource
+    });
+  };
+
+  // 1. Essentials & Duration-Aware Clothing
+  addItem({ id: 'doc-1', canonicalId: 'gov_id', item: 'Government Photo ID / Passport', category: 'Documents', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'General travel essential.', recommendationSource: 'essential' });
+  addItem({ id: 'doc-2', canonicalId: 'tickets', item: 'Travel Tickets & Stay Confirmations', category: 'Documents', quantity: 1, quantityScope: scope, priority: 'essential', reason: 'General travel essential.', recommendationSource: 'essential' });
+  addItem({ id: 'elec-1', canonicalId: 'phone_charger', item: 'Smartphone & Charger', category: 'Electronics', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'General travel essential.', recommendationSource: 'essential' });
+  addItem({ id: 'elec-2', canonicalId: 'power_bank', item: 'Power Bank (10,000–20,000 mAh)', category: 'Electronics', quantity: 1, quantityScope: scope, priority: 'recommended', reason: 'General travel essential.', recommendationSource: 'essential' });
+  addItem({ id: 'toil-1', canonicalId: 'first_aid', item: 'Basic First Aid & Personal Medications', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason: 'General travel essential.', recommendationSource: 'essential' });
+  addItem({ id: 'toil-2', canonicalId: 'toiletries_kit', item: 'Basic Toiletries & Personal Hygiene Kit', category: 'Toiletries', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'General travel essential.', recommendationSource: 'essential' });
+
+  const outfitCount = Math.min(days, 7);
+  addItem({ id: 'app-1', canonicalId: 'innerwear', item: 'Quick-Dry Innerwear Sets', category: 'Clothing', quantity: Math.min(days + 1, 8), quantityScope: 'per_person', priority: 'essential', reason: `Sized for ${days}-day trip.`, recommendationSource: 'essential' });
+  addItem({ id: 'app-2', canonicalId: 'tops', item: 'Casual Shirts / Tops', category: 'Clothing', quantity: outfitCount, quantityScope: 'per_person', priority: 'essential', reason: days > 7 ? `Capped at ${outfitCount} with laundry reuse recommended.` : `Sized for ${days}-day trip.`, recommendationSource: 'essential' });
+  addItem({ id: 'app-pants', canonicalId: 'trousers', item: 'Trousers / Travel Pants', category: 'Clothing', quantity: Math.min(Math.ceil(days / 2), 4), quantityScope: 'per_person', priority: 'essential', reason: `Sized for ${days}-day trip.`, recommendationSource: 'essential' });
+  addItem({ id: 'app-socks', canonicalId: 'socks', item: 'Comfortable Socks', category: 'Clothing', quantity: outfitCount, quantityScope: 'per_person', priority: 'essential', reason: `Sized for ${days}-day trip.`, recommendationSource: 'essential' });
+  addItem({ id: 'app-3', canonicalId: 'walking_shoes', item: 'Comfortable Walking Shoes', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'General sightseeing essential.', recommendationSource: 'essential' });
+
+  if (days > 7) {
+    addItem({ id: 'acc-laundry', canonicalId: 'laundry_bag', item: 'Travel Laundry Bag & Detergent Sheets', category: 'Accessories', quantity: 1, quantityScope: scope, priority: 'recommended', reason: `Recommended for clothing reuse on ${days}-day trip.`, recommendationSource: 'essential' });
   }
 
-  // Mountain / Cold destinations
-  if (destLower.includes('manali') || destLower.includes('ladakh') || destLower.includes('leh') || destLower.includes('shimla') || destLower.includes('darjeeling')) {
-    checklist.push(
-      { id: 'spec-cold-1', item: 'Thermal Base Layers (top & bottom)', category: 'Clothing', completed: false },
-      { id: 'spec-cold-2', item: 'Fleece Pullover & Windproof Outer Jacket', category: 'Clothing', completed: false },
-      { id: 'spec-cold-3', item: 'Woolen Beanie / Balaclava & Insulated Gloves', category: 'Clothing', completed: false },
-      { id: 'spec-cold-4', item: 'Heavy Woolen Socks (2-3 pairs)', category: 'Clothing', completed: false },
-      { id: 'spec-cold-5', item: 'High-Altitude Cold Cream & Extra Moisturizer', category: 'Toiletries', completed: false }
-    );
+  // 2. Multi-Day Weather Rules (skipped when undecided or unavailable)
+  const wxSource = profile.mode === 'month' ? 'seasonal_guidance' : 'weather_forecast';
+  if (profile.rainDays.length > 0) {
+    const dText = formatDayList(profile.rainDays);
+    const reason = profile.mode === 'month'
+      ? 'Typical rainy conditions during your selected travel month.'
+      : `Rain forecast on ${dText}.`;
+    addItem({ id: 'wx-rain-1', canonicalId: 'rain_protection', item: 'Compact Umbrella / Waterproof Raincoat', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: profile.rainDays, recommendationSource: wxSource });
+    addItem({ id: 'wx-rain-2', canonicalId: 'waterproof_pouch', item: 'Waterproof Bag / Electronics Rain Cover', category: 'Accessories', quantity: 1, quantityScope: scope, priority: 'recommended', reason, recommendedForDays: profile.rainDays, recommendationSource: wxSource });
   }
 
-  // Beach / Coastal destinations or beach activities
-  if (destLower.includes('goa') || destLower.includes('gokarna') || destLower.includes('kerala') || destLower.includes('pondicherry') || destLower.includes('bali') || /beach|swim|snorkel|kayak|coast/i.test(activityText)) {
-    checklist.push(
-      { id: 'spec-beach-1', item: 'Quick-dry Swimwear / Boardshorts / Rash guard', category: 'Clothing', completed: false },
-      { id: 'spec-beach-2', item: 'UV Polarized Sunglasses', category: 'Accessories', completed: false },
-      { id: 'spec-beach-3', item: 'Waterproof phone dry bag / pouch', category: 'Accessories', completed: false },
-      { id: 'spec-beach-4', item: 'Flip-flops / Water sandals', category: 'Clothing', completed: false },
-      { id: 'spec-beach-5', item: 'Microfiber quick-dry beach towel', category: 'Accessories', completed: false }
-    );
+  if (profile.coldDays.length > 0) {
+    const dText = formatDayList(profile.coldDays);
+    const reason = profile.mode === 'month'
+      ? 'Cooler seasonal temperatures expected during your selected travel month.'
+      : `Minimum forecast temperature of ${profile.lowestMinTemp}°C (${dText}).`;
+    addItem({ id: 'wx-cold-1', canonicalId: 'warm_jacket', item: 'Warm Fleece / Insulated Jacket', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: profile.coldDays, recommendationSource: wxSource });
   }
 
-  // Cultural & Heritage / Temples
-  if (destLower.includes('varanasi') || destLower.includes('jaipur') || destLower.includes('udaipur') || interestList.some(i => /culture|temple|history/i.test(i)) || /temple|ghat|mosque|cathedral/i.test(activityText)) {
-    checklist.push(
-      { id: 'spec-cult-1', item: 'Modest temple attire (shoulders & knees covered)', category: 'Clothing', completed: false },
-      { id: 'spec-cult-2', item: 'Cotton Scarf / Stole / Dupatta for temple entries', category: 'Clothing', completed: false },
-      { id: 'spec-cult-3', item: 'Easy slip-on shoes / sandals (easy removal at ghats/temples)', category: 'Clothing', completed: false }
-    );
+  if (profile.veryColdDays.length > 0 || profile.snowDays.length > 0) {
+    const daysRef = [...new Set([...profile.veryColdDays, ...profile.snowDays])];
+    const dText = formatDayList(daysRef);
+    const reason = profile.mode === 'month'
+      ? 'Very cold or snowy seasonal conditions expected.'
+      : `Very cold / snow conditions expected (${dText}).`;
+    addItem({ id: 'wx-vcold-1', canonicalId: 'thermals', item: 'Thermal Base Layers (Top & Bottom)', category: 'Clothing', quantity: 2, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: daysRef, recommendationSource: wxSource });
+    addItem({ id: 'wx-vcold-2', canonicalId: 'winter_gloves_cap', item: 'Woolen Beanie & Insulated Gloves', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: daysRef, recommendationSource: wxSource });
   }
 
-  // Adventure & Trekking
-  if (interestList.some(i => /adventure|trek|nature/i.test(i)) || /trek|hike|waterfall|trail|camping/i.test(activityText)) {
-    checklist.push(
-      { id: 'spec-adv-1', item: 'High-traction trekking shoes with ankle support', category: 'Gear', completed: false },
-      { id: 'spec-adv-2', item: 'Daypack backpack (20-30L) with rain cover', category: 'Gear', completed: false },
-      { id: 'spec-adv-3', item: 'Reusable insulated water bottle & energy bars', category: 'Gear', completed: false }
-    );
+  if (profile.hotDays.length > 0) {
+    const dText = formatDayList(profile.hotDays);
+    const reason = profile.mode === 'month'
+      ? 'Warm/hot seasonal temperatures expected during your selected month.'
+      : `High temperature up to ${profile.highestMaxTemp}°C (${dText}).`;
+    addItem({ id: 'wx-hot-1', canonicalId: 'sunscreen', item: 'SPF 50+ Sunscreen & Lip Balm', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason, recommendedForDays: profile.hotDays, recommendationSource: wxSource });
+    addItem({ id: 'wx-hot-2', canonicalId: 'sunglasses', item: 'UV Protection Sunglasses', category: 'Accessories', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason, recommendedForDays: profile.hotDays, recommendationSource: wxSource });
+    addItem({ id: 'wx-hot-3', canonicalId: 'water_bottle', item: 'Reusable Water Bottle (1L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: profile.hotDays, recommendationSource: wxSource });
   }
 
-  // Deduplicate generated items by normalized item name
-  const unique = [];
-  const seen = new Set();
-  checklist.forEach((entry) => {
-    const norm = entry.item.trim().toLowerCase();
-    if (!seen.has(norm)) {
-      seen.add(norm);
-      unique.push(entry);
-    }
-  });
+  if (profile.windyDays.length > 0) {
+    addItem({ id: 'wx-wind-1', canonicalId: 'windbreaker', item: 'Lightweight Windbreaker', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: `Strong wind conditions forecast on ${formatDayList(profile.windyDays)}.`, recommendedForDays: profile.windyDays, recommendationSource: wxSource });
+  }
 
+  // 3. Activity-Aware Rules (based on actual planned itinerary/interests, not destination alone)
+  if (/beach|swim|coast|shore|kayak|snorkel/i.test(activityText)) {
+    addItem({ id: 'act-beach-1', canonicalId: 'swimwear', item: 'Quick-Dry Swimwear & Flip-Flops', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned beach or water activities.', recommendationSource: 'planned_activity' });
+    addItem({ id: 'act-beach-2', canonicalId: 'sunscreen', item: 'SPF 50+ Sunscreen & Lip Balm', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason: 'Recommended for planned beach activities.', recommendationSource: 'planned_activity' });
+    addItem({ id: 'act-beach-3', canonicalId: 'sunglasses', item: 'UV Protection Sunglasses', category: 'Accessories', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned beach activities.', recommendationSource: 'planned_activity' });
+  }
+
+  if (/trek|hike|trail|waterfall|camp/i.test(activityText) || interestList.some((i) => /trek|hiking|adventure/i.test(i))) {
+    addItem({ id: 'act-trek-1', canonicalId: 'trekking_shoes', item: 'High-Traction Trekking Shoes', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'Recommended for planned trekking/hiking activities.', recommendationSource: 'planned_activity' });
+    addItem({ id: 'act-trek-2', canonicalId: 'daypack', item: 'Daypack Backpack (20–30L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned outdoor trails.', recommendationSource: 'planned_activity' });
+    addItem({ id: 'act-trek-3', canonicalId: 'water_bottle', item: 'Reusable Water Bottle (1L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'Recommended for planned trekking activities.', recommendationSource: 'planned_activity' });
+  }
+
+  if (/temple|ghat|mosque|church|shrine|monastery/i.test(activityText)) {
+    addItem({ id: 'act-cult-1', canonicalId: 'modest_attire', item: 'Modest Attire & Scarf / Stole', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned religious/cultural site visits.', recommendationSource: 'planned_activity' });
+  }
+
+  if (/photo|sunrise|sunset|viewpoint/i.test(activityText)) {
+    addItem({ id: 'act-photo-1', canonicalId: 'power_bank', item: 'Power Bank (10,000–20,000 mAh)', category: 'Electronics', quantity: 1, quantityScope: scope, priority: 'recommended', reason: 'Useful for extended photography and sightseeing.', recommendationSource: 'planned_activity' });
+  }
+
+  const unique = Array.from(itemMap.values());
   return existingChecklist ? mergePackingChecklist(existingChecklist, unique) : unique;
 }
 
 module.exports = {
+  PACKING_THRESHOLDS,
+  buildTripWeatherProfile,
   generatePackingChecklist,
   mergePackingChecklist
 };

@@ -153,8 +153,25 @@ const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Go
                 {item.completed && <Check size={14} color="#FFFFFF" />}
               </div>
               <div className="packing-item-content">
-                <span className="packing-item-text">{item.item}</span>
-                <span className="packing-category-tag">{item.category}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span className="packing-item-text">{item.item || item.name}</span>
+                  {item.quantity > 1 && (
+                    <span style={{ fontSize: '0.72rem', color: '#FDBA74', fontWeight: 600 }}>
+                      ×{item.quantity} {item.quantityScope === 'group' ? '(group)' : '(per person)'}
+                    </span>
+                  )}
+                  {item.priority && (
+                    <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', background: item.priority === 'essential' ? 'rgba(239,68,68,0.18)' : 'rgba(56,189,248,0.15)', color: item.priority === 'essential' ? '#FCA5A5' : '#7DD3FC', textTransform: 'capitalize' }}>
+                      {item.priority}
+                    </span>
+                  )}
+                  <span className="packing-category-tag">{item.category}</span>
+                </div>
+                {Array.isArray(item.reasons) && item.reasons.length > 0 && (
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                    {item.reasons.join(' ')}
+                  </div>
+                )}
               </div>
               <button
                 type="button"

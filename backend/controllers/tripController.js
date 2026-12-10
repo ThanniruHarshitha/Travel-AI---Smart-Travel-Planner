@@ -4,6 +4,56 @@ const { generateTripPlan, refineTripPlan } = require('../services/aiService');
 const { getDestinationWeather } = require('../services/weatherService');
 const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget } = require('../services/budgetService');
 
+function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip = true }) {
+  const mode =
+    dateMode === 'exact' || dateMode === 'month' || dateMode === 'undecided'
+      ? dateMode
+      : startDate
+      ? 'exact'
+      : travelMonth
+      ? 'month'
+      : 'undecided';
+
+  const durationNum = parseInt(duration, 10);
+  if (Number.isNaN(durationNum) || durationNum < 1 || durationNum > 14) {
+    return { error: 'Duration must be a number between 1 and 14 days' };
+  }
+
+  if (mode === 'exact') {
+    if (!startDate || !endDate) {
+      return { error: 'Start date and end date are required for exact date planning' };
+    }
+    const s = new Date(startDate);
+    const e = new Date(endDate);
+    if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+      return { error: 'Invalid start date or end date format' };
+    }
+    if (e < s) {
+      return { error: 'End date cannot precede start date' };
+    }
+    if (isNewTrip) {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      if (s.toISOString().slice(0, 10) < todayStr) {
+        return { error: 'Newly planned trips cannot start in the past' };
+      }
+    }
+    const inclusiveDays = Math.round((e - s) / 86400000) + 1;
+    if (inclusiveDays < 1 || inclusiveDays > 14) {
+      return { error: 'Exact date range must span between 1 and 14 days inclusive' };
+    }
+    return { dateMode: 'exact', startDate, endDate, travelMonth: null, duration: inclusiveDays };
+  }
+
+  if (mode === 'month') {
+    if (!travelMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(travelMonth).trim())) {
+      return { error: 'Valid travelMonth (YYYY-MM) is required for approximate month planning' };
+    }
+    return { dateMode: 'month', startDate: null, endDate: null, travelMonth: String(travelMonth).trim(), duration: durationNum };
+  }
+
+  return { dateMode: 'undecided', startDate: null, endDate: null, travelMonth: null, duration: durationNum };
+}
+
 /**
  * @desc    Generate AI itinerary plan
  * @route   POST /api/trips/generate
@@ -11,30 +61,36 @@ const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget }
  */
 const generateTrip = async (req, res) => {
   try {
-    const { destination, duration, budget, travelers, travelerCount, interests, startDate, endDate, currency, maxBudget } = req.body;
+    const { destination, duration, budget, travelers, travelerCount, interests, startDate, endDate, dateMode, travelMonth, currency, maxBudget } = req.body;
 
     if (!destination || !duration) {
       return res.status(400).json({ message: 'Destination and duration are required' });
     }
 
-    const durationNum = parseInt(duration, 10);
-    if (isNaN(durationNum) || durationNum < 1 || durationNum > 14) {
-      return res.status(400).json({ message: 'Duration must be a number between 1 and 14 days' });
+    const dateCheck = validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip: true });
+    if (dateCheck.error) {
+      return res.status(400).json({ message: dateCheck.error });
     }
 
     const tripPlan = await generateTripPlan({
       destination: destination.trim(),
-      duration: durationNum,
+      duration: dateCheck.duration,
       budget: budget || 'moderate',
       travelers: travelers || 'solo',
       travelerCount: travelerCount ? parseInt(travelerCount, 10) : undefined,
       interests: Array.isArray(interests) ? interests : [],
       currency: currency || 'INR',
-      maxBudget: maxBudget ? parseFloat(maxBudget) : undefined
+      maxBudget: maxBudget ? parseFloat(maxBudget) : undefined,
+      dateMode: dateCheck.dateMode,
+      startDate: dateCheck.startDate,
+      endDate: dateCheck.endDate,
+      travelMonth: dateCheck.travelMonth
     });
 
-    if (startDate) tripPlan.startDate = startDate;
-    if (endDate) tripPlan.endDate = endDate;
+    tripPlan.dateMode = dateCheck.dateMode;
+    tripPlan.startDate = dateCheck.startDate;
+    tripPlan.endDate = dateCheck.endDate;
+    tripPlan.travelMonth = dateCheck.travelMonth;
 
     res.status(200).json({
       success: true,
@@ -167,8 +223,10 @@ const saveTrip = async (req, res) => {
       estimatedCost: validatedEstimatedCost,
       upgradeDetails: upgradeDetails || undefined,
       itinerary: itinerary || [],
-      startDate: startDate !== undefined ? startDate : null,
-      endDate: endDate !== undefined ? endDate : null,
+      startDate: req.body.startDate !== undefined ? req.body.startDate : null,
+      endDate: req.body.endDate !== undefined ? req.body.endDate : null,
+      dateMode: req.body.dateMode || null,
+      travelMonth: req.body.travelMonth || null,
       generationSource: generationSource || 'procedural-fallback',
       groundingUsed: !!groundingUsed,
       sources: Array.isArray(sources) ? sources : [],
