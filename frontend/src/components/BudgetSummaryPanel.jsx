@@ -13,7 +13,9 @@ const BudgetSummaryPanel = ({
   maxBudget = null,
   planType = null,
   isBudgetStale = false,
-  fallbackCurrency = 'INR'
+  fallbackCurrency = 'INR',
+  hasSource = false,
+  includeIntercityInBudget = false
 }) => {
   if (!estimatedCost) return null;
 
@@ -64,7 +66,9 @@ const BudgetSummaryPanel = ({
       {/* Primary Total & Per-Person Cards */}
       <div className="cost-grid">
         <div className="cost-card">
-          <div className="cost-card-header">Total Estimated Cost ({curr})</div>
+          <div className="cost-card-header">
+            {hasSource || includeIntercityInBudget ? `Destination Estimated Cost (${curr})` : `Total Estimated Cost (${curr})`}
+          </div>
           <div className="cost-card-val" id="budget-total-val">
             {formatCostRange(estimatedCost.min, estimatedCost.max, curr, 'Unavailable')}
           </div>
@@ -191,6 +195,11 @@ const BudgetSummaryPanel = ({
       {/* AI & Price Verification Disclaimer */}
       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
         Note: AI-generated recommendations, attraction details, and estimated prices are for planning guidance only and require independent verification.
+        {includeIntercityInBudget
+          ? ' Full journey budget validation (combining intercity + destination totals) is pending Stage 5; above figures cover destination expenses only.'
+          : hasSource
+          ? ' Above budget totals cover destination expenses only; intercity journey estimates are shown separately and are not included in this total.'
+          : ''}
       </div>
     </div>
   );

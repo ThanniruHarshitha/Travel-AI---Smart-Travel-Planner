@@ -222,3 +222,47 @@ export const fetchWeatherAPI = async (destination) => {
   }
   return data.data;
 };
+
+// ================= TRANSPORTATION DISCOVERY & ESTIMATION APIs =================
+
+/**
+ * Compute deterministic intercity transportation estimate
+ */
+export const estimateTransportAPI = async (payload, token) => {
+  const response = await fetch(`${API_BASE}/search/transport-estimate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to estimate intercity transportation');
+  }
+  return data.data;
+};
+
+/**
+ * Optional live flight discovery via SerpApi (with external Google Flights fallback)
+ */
+export const searchFlightsAPI = async (payload, token) => {
+  const response = await fetch(`${API_BASE}/search/flights`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const err = new Error(data.message || 'Failed to search flights');
+    err.externalSearchUrl = data.externalSearchUrl || null;
+    throw err;
+  }
+  return data;
+};

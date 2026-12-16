@@ -929,11 +929,13 @@ function validateAndOptimizeBudget({
       : normalizedTier === 'moderate'
       ? 'Cafes & Specialty Bistros'
       : 'Local Dhabas & Street Food');
-  const transportLabel = normalizedTier === 'luxury'
-    ? 'Private AC Chauffeur Vehicle'
-    : normalizedTier === 'moderate'
-    ? 'Ola/Uber App Cabs & Scooty'
-    : 'Auto-rickshaw, Metro & State Bus';
+  const transportLabel =
+    allocation?.effectiveChoices?.transport ||
+    (normalizedTier === 'luxury'
+      ? 'Private AC Chauffeur Vehicle'
+      : normalizedTier === 'moderate'
+      ? 'Ola/Uber App Cabs & Scooty'
+      : 'Auto-rickshaw, Metro & State Bus');
 
   // Abort budget optimization & withhold total if any activity has invalid cost or currency mismatch
   if (activityAudit.errors.length > 0) {

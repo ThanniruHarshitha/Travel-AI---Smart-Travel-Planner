@@ -15,10 +15,13 @@ const KNOWN_COORDINATES = {
   leh: { lat: 34.1526, lng: 77.5771, country: 'India', currency: 'INR' },
   varanasi: { lat: 25.3176, lng: 82.9739, country: 'India', currency: 'INR' },
   udaipur: { lat: 24.5854, lng: 73.7125, country: 'India', currency: 'INR' },
-  delhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR' },
+  delhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', label: 'Delhi' },
+  newdelhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', label: 'New Delhi' },
   mumbai: { lat: 19.0760, lng: 72.8777, country: 'India', currency: 'INR' },
   bangalore: { lat: 12.9716, lng: 77.5946, country: 'India', currency: 'INR' },
   hyderabad: { lat: 17.3850, lng: 78.4867, country: 'India', currency: 'INR' },
+  srisailam: { lat: 16.0733, lng: 78.8687, country: 'India', currency: 'INR', label: 'Srisailam' },
+  tirupati: { lat: 13.6288, lng: 79.4192, country: 'India', currency: 'INR', label: 'Tirupati' },
   chennai: { lat: 13.0827, lng: 80.2707, country: 'India', currency: 'INR' },
   kolkata: { lat: 22.5726, lng: 88.3639, country: 'India', currency: 'INR' },
   agra: { lat: 27.1767, lng: 78.0081, country: 'India', currency: 'INR' },
@@ -37,7 +40,7 @@ const KNOWN_COORDINATES = {
   bali: { lat: -8.4095, lng: 115.1889, country: 'Indonesia', currency: 'USD' },
   bangkok: { lat: 13.7563, lng: 100.5018, country: 'Thailand', currency: 'THB' },
   rome: { lat: 41.9028, lng: 12.4964, country: 'Italy', currency: 'EUR' },
-  newyork: { lat: 40.7128, lng: -74.0060, country: 'USA', currency: 'USD' }
+  newyork: { lat: 40.7128, lng: -74.0060, country: 'USA', currency: 'USD', label: 'New York' }
 };
 
 /**
@@ -50,12 +53,25 @@ function normalizeDestination(rawInput) {
     .toLowerCase()
     .replace(/\b(near|around|somewhere in|trip to|visit|explore|vacation in)\b/gi, '')
     .trim();
+  const compact = cleaned.replace(/[^a-z0-9]/g, '');
 
-  // Look for match in known coordinates
+  // Exact compact match first (handles "New York" -> "newyork", "New Delhi" -> "newdelhi")
+  if (compact && KNOWN_COORDINATES[compact]) {
+    const val = KNOWN_COORDINATES[compact];
+    return {
+      normalized: val.label || (compact.charAt(0).toUpperCase() + compact.slice(1)),
+      lat: val.lat,
+      lng: val.lng,
+      country: val.country,
+      currency: val.currency
+    };
+  }
+
+  // Substring match in known coordinates
   for (const [key, val] of Object.entries(KNOWN_COORDINATES)) {
-    if (cleaned.includes(key) || key.includes(cleaned)) {
+    if (cleaned.includes(key) || compact.includes(key) || key.includes(compact)) {
       return {
-        normalized: key.charAt(0).toUpperCase() + key.slice(1),
+        normalized: val.label || (key.charAt(0).toUpperCase() + key.slice(1)),
         lat: val.lat,
         lng: val.lng,
         country: val.country,

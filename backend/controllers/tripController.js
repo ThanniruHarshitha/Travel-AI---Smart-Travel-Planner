@@ -3,6 +3,7 @@ const Trip = require('../models/Trip');
 const { generateTripPlan, refineTripPlan } = require('../services/aiService');
 const { getDestinationWeather } = require('../services/weatherService');
 const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget } = require('../services/budgetService');
+const { estimateIntercityTransport } = require('../services/intercityTransportService');
 
 function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip = true }) {
   const mode =
@@ -169,6 +170,15 @@ const generateTrip = async (req, res) => {
     tripPlan.transportPreference = journeyCheck.transportPreference;
     tripPlan.journeyType = journeyCheck.journeyType;
     tripPlan.includeIntercityInBudget = journeyCheck.includeIntercityInBudget;
+    tripPlan.transportEstimate = estimateIntercityTransport({
+      source: journeyCheck.source,
+      destination: tripPlan.destination || destination.trim(),
+      travelerCount: tripPlan.travelerCount || (travelerCount ? parseInt(travelerCount, 10) : 1),
+      transportPreference: journeyCheck.transportPreference,
+      journeyType: journeyCheck.journeyType,
+      currency: tripPlan.currency || currency || 'INR',
+      destinationCoordinates: tripPlan.coordinates || null
+    });
 
     res.status(200).json({
       success: true,

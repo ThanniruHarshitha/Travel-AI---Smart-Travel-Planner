@@ -84,7 +84,9 @@ const PrintableItinerary = ({
         </div>
         <div className="print-cost-grid">
           <div className="print-cost-box">
-            <div className="print-cost-label">Total Estimated ({curr})</div>
+            <div className="print-cost-label">
+              {plan.source || plan.includeIntercityInBudget ? `Destination Estimated (${curr})` : `Total Estimated (${curr})`}
+            </div>
             <div className="print-cost-val">{formatCostRange(ec.min, ec.max, curr, 'Unavailable')}</div>
           </div>
           <div className="print-cost-box">

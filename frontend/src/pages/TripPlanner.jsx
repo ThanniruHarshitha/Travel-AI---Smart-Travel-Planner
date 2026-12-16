@@ -9,6 +9,7 @@ import RefinementChat from '../components/RefinementChat';
 import EditActivityModal from '../components/EditActivityModal';
 import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
 import PrintableItinerary from '../components/PrintableItinerary';
+import TransportOptionsPanel from '../components/TransportOptionsPanel';
 import {
   formatCurrency,
   formatCostRange,
@@ -1819,8 +1820,39 @@ const TripPlanner = () => {
                   planType={activePlanType}
                   isBudgetStale={isBudgetStale}
                   fallbackCurrency={currency}
+                  hasSource={Boolean(dualPlanData.source ?? source.trim())}
+                  includeIntercityInBudget={Boolean(dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget)}
                 />
               )}
+
+              <TransportOptionsPanel
+                initialEstimate={dualPlanData.transportEstimate}
+                source={dualPlanData.source ?? (source.trim() || null)}
+                destination={currentPlan.destination}
+                travelerCount={dualPlanData.travelerCount || travelerCount}
+                transportPreference={dualPlanData.transportPreference || transportPreference}
+                journeyType={dualPlanData.journeyType || journeyType}
+                currency={getCurrencyCode(currentPlan.estimatedCost, currency)}
+                startDate={dualPlanData.startDate || startDate}
+                endDate={dualPlanData.endDate || endDate}
+                includeIntercityInBudget={dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget}
+                onSelectMode={(newMode, updatedEstimate) => {
+                  setTransportPreference(newMode);
+                  parserOwnedRef.current.transportPreference = false;
+                  setIsSaved(false);
+                  setDualPlanData((prev) => {
+                    if (!prev) return prev;
+                    return {
+                      ...prev,
+                      transportPreference: newMode,
+                      transportEstimate: updatedEstimate || prev.transportEstimate,
+                      strictPlan: prev.strictPlan ? { ...prev.strictPlan, transportPreference: newMode } : prev.strictPlan,
+                      enhancedPlan: prev.enhancedPlan ? { ...prev.enhancedPlan, transportPreference: newMode } : prev.enhancedPlan
+                    };
+                  });
+                }}
+                token={token}
+              />
             </div>
 
             {/* Information Sources & Citations Section (When Grounding Available) */}

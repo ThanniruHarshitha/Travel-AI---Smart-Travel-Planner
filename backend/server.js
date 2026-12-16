@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const connectDB = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
 const tripRoutes = require('./routes/tripRoutes');
+const searchRoutes = require('./routes/searchRoutes');
 const { getWeather } = require('./controllers/tripController');
 
 // Connect to Database
@@ -47,6 +48,7 @@ app.use((req, res, next) => {
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/trips', tripRoutes);
+app.use('/api/search', searchRoutes);
 app.get('/api/weather', getWeather);
 
 // Base route for API check

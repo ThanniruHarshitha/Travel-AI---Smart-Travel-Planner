@@ -1,0 +1,195 @@
+const { searchSerpApi } = require('../services/travelSearchService');
+const { estimateIntercityTransport } = require('../services/intercityTransportService');
+
+const isValidDate = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const isCountInRange = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+
+const countryByCurrency = {
+  USD: 'us',
+  INR: 'in'
+};
+
+function buildGoogleFlightsUrl({ origin, destination, departureDate, returnDate, tripType, currency }) {
+  const route = `flights from ${origin} to ${destination} on ${departureDate}`;
+  const q = tripType === 'round_trip' ? `${route} through ${returnDate}` : route;
+  return `https://www.google.com/travel/flights?${new URLSearchParams({ q, curr: currency }).toString()}`;
+}
+
+const searchFlights = async (req, res) => {
+  const {
+    origin,
+    destination,
+    departureDate,
+    returnDate,
+    tripType = 'round_trip',
+    adults = 1,
+    children = 0,
+    cabinClass = 'economy',
+    currency = 'INR'
+  } = req.body || {};
+
+  const cabinTypes = {
+    economy: '1',
+    premium_economy: '2',
+    business: '3',
+    first: '4'
+  };
+
+  const parsedAdults = Number(adults);
+  const parsedChildren = Number(children);
+
+  if (
+    typeof origin !== 'string' ||
+    !/^[a-z]{3}$/i.test(origin.trim()) ||
+    typeof destination !== 'string' ||
+    !/^[a-z]{3}$/i.test(destination.trim()) ||
+    origin.trim().toUpperCase() === destination.trim().toUpperCase() ||
+    !isValidDate(departureDate) ||
+    (tripType !== 'one_way' && tripType !== 'round_trip') ||
+    (tripType === 'round_trip' && (!isValidDate(returnDate) || returnDate < departureDate)) ||
+    !isCountInRange(parsedAdults, 1, 9) ||
+    !isCountInRange(parsedChildren, 0, 8) ||
+    !cabinTypes[cabinClass] ||
+    !['USD', 'INR'].includes(currency)
+  ) {
+    return res.status(400).json({ message: 'Please provide valid flight search details (3-letter IATA codes, valid dates, and INR/USD currency).' });
+  }
+
+  const cleanOrigin = origin.trim().toUpperCase();
+  const cleanDest = destination.trim().toUpperCase();
+  const externalSearchUrl = buildGoogleFlightsUrl({
+    origin: cleanOrigin,
+    destination: cleanDest,
+    departureDate,
+    returnDate,
+    tripType,
+    currency
+  });
+
+  const parameters = {
+    engine: 'google_flights',
+    departure_id: cleanOrigin,
+    arrival_id: cleanDest,
+    outbound_date: departureDate,
+    adults: String(parsedAdults),
+    children: String(parsedChildren),
+    travel_class: cabinTypes[cabinClass],
+    currency,
+    hl: 'en',
+    gl: countryByCurrency[currency],
+    show_hidden: 'true',
+    type: tripType === 'round_trip' ? '1' : '2'
+  };
+
+  if (tripType === 'round_trip') {
+    parameters.return_date = returnDate;
+  }
+
+  try {
+    const results = await searchSerpApi(parameters);
+    return res.status(200).json({
+      providerAvailable: true,
+      fallbackOnly: false,
+      provider: 'SerpApi Google Flights',
+      externalSearchUrl,
+      ...results
+    });
+  } catch (error) {
+    if (error.code === 'SERPAPI_NOT_CONFIGURED') {
+      return res.status(200).json({
+        providerAvailable: false,
+        fallbackOnly: true,
+        provider: null,
+        externalSearchUrl,
+        message: 'Live flight search is not configured (SERPAPI_API_KEY missing). Use the Google Flights discovery link instead.',
+        best_flights: [],
+        other_flights: []
+      });
+    }
+
+    if (error.code === 'SERPAPI_TIMEOUT') {
+      return res.status(504).json({
+        providerAvailable: false,
+        externalSearchUrl,
+        message: 'Flight search timed out. Please try again or use the external Google Flights link.'
+      });
+    }
+
+    console.error('Flight search failed:', error.message);
+    return res.status(502).json({
+      providerAvailable: false,
+      externalSearchUrl,
+      message: 'Unable to load live flight results right now. Use the external Google Flights link or try again.'
+    });
+  }
+};
+
+const estimateTransport = async (req, res) => {
+  const {
+    source = null,
+    destination,
+    travelerCount = 1,
+    transportPreference = 'recommend',
+    journeyType = 'round_trip',
+    currency = 'INR',
+    sourceCoordinates = null,
+    destinationCoordinates = null
+  } = req.body || {};
+
+  if (typeof destination !== 'string' || !destination.trim()) {
+    return res.status(400).json({ message: 'Destination is required for transportation estimation.' });
+  }
+
+  if (source !== null && source !== undefined && source !== '' && (typeof source !== 'string' || !source.trim())) {
+    return res.status(400).json({ message: 'Source cannot be whitespace only.' });
+  }
+
+  const parsedCount = parseInt(travelerCount, 10);
+  if (!Number.isFinite(parsedCount) || parsedCount < 1 || parsedCount > 50) {
+    return res.status(400).json({ message: 'Traveler count must be between 1 and 50.' });
+  }
+
+  if (!['recommend', 'flight', 'train', 'bus', 'car', 'self_arranged'].includes(transportPreference)) {
+    return res.status(400).json({ message: 'Invalid transportPreference.' });
+  }
+
+  if (!['round_trip', 'one_way'].includes(journeyType)) {
+    return res.status(400).json({ message: 'Invalid journeyType.' });
+  }
+
+  if (!['INR', 'USD'].includes(String(currency).toUpperCase())) {
+    return res.status(400).json({ message: 'Currency must be INR or USD.' });
+  }
+
+  const estimate = estimateIntercityTransport({
+    source: source ? source.trim() : null,
+    destination: destination.trim(),
+    travelerCount: parsedCount,
+    transportPreference,
+    journeyType,
+    currency: String(currency).toUpperCase(),
+    sourceCoordinates,
+    destinationCoordinates
+  });
+
+  if (estimate.status === 'invalid_route') {
+    return res.status(400).json({
+      message: estimate.limitations[0] || 'Origin and destination cannot be identical.',
+      data: estimate
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: estimate
+  });
+};
+
+module.exports = { searchFlights, estimateTransport };
