@@ -3,6 +3,8 @@ const { validateAndOptimizeBudget, allocateAdaptiveBudget, allocateSelectiveEnha
 const { normalizeDestination, getActivityCoordinates } = require('../utils/geoUtils');
 const { getDestinationWeather } = require('./weatherService');
 const { generatePackingChecklist } = require('./packingService');
+const { buildAccommodationRecommendations } = require('./accommodationService');
+const { finalizeItinerary, formatTravelerPhrase } = require('./itineraryFinalizer');
 
 // Default Groq AI model (free-tier compatible high-parameter model)
 const DEFAULT_AI_MODEL = 'openai/gpt-oss-120b';
@@ -185,19 +187,26 @@ const destinationKnowledge = {
     currency: 'INR',
     currencySymbol: '₹',
     themes: [
-      'North Goa Coastal Vibe, Fort Aguada & Sunset Shacks',
-      'Old Goa Latin Quarter (Fontainhas) & Heritage Cathedrals',
-      'South Goa Serenity, Palolem Beach & Butterfly Cove',
-      'Dudhsagar Waterfall Trek & Spice Plantation Trail',
-      'Water Sports at Calangute & Nightlife at Anjuna'
+      'North Goa Coastal Forts & Beaches',
+      'Panaji Latin Quarter & Old Goa Heritage',
+      'South Goa Coastal Serenity & Churches',
+      'North Goa Markets & Shoreline Walk',
+      'Water Sports & Coastal Markets'
     ],
     attractions: [
-      { name: 'Fort Aguada & Sinquerim Lighthouse', location: 'Candolim', cost: { budget: 'Free', moderate: '₹50', luxury: '₹300' }, tip: 'Visit before 10 AM to avoid the noon sun and capture panoramic sea views.' },
-      { name: 'Fontainhas Latin Quarter Walking Tour', location: 'Panaji', cost: { budget: 'Free', moderate: '₹400', luxury: '₹1,500' }, tip: 'Admire Portuguese architecture, colorful heritage villas, and traditional bakeries.' },
-      { name: 'Palolem Beach & Silent Noise Headphone Party', location: 'Canacona', cost: { budget: 'Free', moderate: '₹800', luxury: '₹2,500' }, tip: 'Rent a kayak early morning to spot playful dolphins in the quiet bay.' },
-      { name: 'Dudhsagar Falls & Bhagwan Mahavir Sanctuary', location: 'Mollem', cost: { budget: '₹500', moderate: '₹1,200', luxury: '₹3,500' }, tip: 'Hire authorized 4x4 jeeps at Kulem; best experienced in post-monsoon lushness.' },
-      { name: 'Basilica of Bom Jesus & Se Cathedral', location: 'Old Goa', cost: { budget: 'Free', moderate: '₹100', luxury: '₹500' }, tip: 'Modest dress covering shoulders and knees is strictly requested.' },
-      { name: 'Anjuna Flea Market & Sunset Beach Shack', location: 'Anjuna', cost: { budget: '₹200', moderate: '₹1,000', luxury: '₹3,000' }, tip: 'Try Goan Prawn Balchão or authentic Fish Thali with Kokum curry.' }
+      { name: 'Fort Aguada & Sinquerim Lighthouse', location: 'Candolim, North Goa', region: 'North Goa', slot: 'Morning', cost: { budget: 'Free', moderate: '₹50', luxury: '₹300' }, tip: 'Visit before 10 AM to avoid the noon sun and capture panoramic sea views.' },
+      { name: 'Sinquerim Beach & Coastal Promenade', location: 'Candolim, North Goa', region: 'North Goa', slot: 'Afternoon', cost: { budget: 'Free', moderate: 'Free', luxury: '₹300' }, tip: 'Enjoy shaded beachside benches and calm shoreline views.' },
+      { name: 'Chapora Fort & Vagator Cliff', location: 'Vagator, North Goa', region: 'North Goa', slot: 'Evening', cost: { budget: 'Free', moderate: 'Free', luxury: '₹200' }, tip: 'Arrive before sunset for sweeping views over Vagator Beach and the Chapora River.' },
+      { name: 'Fontainhas Latin Quarter Walking Tour', location: 'Panaji, Central Goa', region: 'Central Goa', slot: 'Morning', cost: { budget: 'Free', moderate: '₹200', luxury: '₹1,200' }, tip: 'Admire Portuguese architecture, colorful heritage villas, and traditional bakeries.' },
+      { name: 'Basilica of Bom Jesus & Se Cathedral', location: 'Old Goa, Central Goa', region: 'Central Goa', slot: 'Afternoon', cost: { budget: 'Free', moderate: '₹100', luxury: '₹500' }, tip: 'Modest dress covering shoulders and knees is strictly requested.' },
+      { name: 'Miramar Beach & Dona Paula Jetty', location: 'Panaji, Central Goa', region: 'Central Goa', slot: 'Evening', cost: { budget: 'Free', moderate: 'Free', luxury: '₹250' }, tip: 'Ideal for a relaxed evening sea breeze stroll along the Mandovi estuary.' },
+      { name: 'Cabo de Rama Fort & Viewpoint', location: 'Canacona, South Goa', region: 'South Goa', slot: 'Morning', cost: { budget: 'Free', moderate: 'Free', luxury: '₹300' }, tip: 'Explore the historic coastal ramparts in the cooler morning hours.' },
+      { name: 'Colva & Benaulim Shoreline Walk', location: 'Colva, South Goa', region: 'South Goa', slot: 'Afternoon', cost: { budget: 'Free', moderate: 'Free', luxury: '₹400' }, tip: 'Wide sandy coastline with quiet stretches away from busy hubs.' },
+      { name: 'Palolem Beach Cove', location: 'Canacona, South Goa', region: 'South Goa', slot: 'Evening', cost: { budget: 'Free', moderate: '₹300', luxury: '₹1,500' }, tip: 'Relax along the crescent bay at dusk and enjoy calm coastal views.' },
+      { name: 'Reis Magos Fort & Heritage Gallery', location: 'Verem, North Goa', region: 'North Goa', slot: 'Morning', cost: { budget: '₹50', moderate: '₹100', luxury: '₹400' }, tip: 'Restored 16th-century riverfront fort overlooking Panaji and the Mandovi.' },
+      { name: 'Our Lady of the Immaculate Conception & Panaji Market', location: 'Panaji, Central Goa', region: 'Central Goa', slot: 'Afternoon', cost: { budget: 'Free', moderate: 'Free', luxury: '₹300' }, tip: 'Visit the iconic white hilltop church steps and browse local cashew and spice stalls.' },
+      { name: 'Anjuna Flea Market & Coastal Walk', location: 'Anjuna, North Goa', region: 'North Goa', slot: 'Evening', cost: { budget: 'Free', moderate: '₹300', luxury: '₹1,500' }, tip: 'Browse local handicrafts and enjoy coastal snacks in the evening breeze.' },
+      { name: 'Dudhsagar Falls & Bhagwan Mahavir Sanctuary', location: 'Mollem, Interior Goa', region: 'Mollem', slot: 'Morning', cost: { budget: '₹500', moderate: '₹1,200', luxury: '₹3,500' }, tip: 'Hire authorized 4x4 jeeps at Kulem; best experienced in post-monsoon lushness.' }
     ]
   },
   manali: {
@@ -379,6 +388,8 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
   const isPremiumLuxury = isEnhanced && effectiveTier === 'luxury' && (!allocation || (allocation.stayTier === 'luxury' && allocation.foodTier === 'luxury'));
 
   const itinerary = [];
+  const usedAttractions = new Set();
+  const usedFallbackKeys = new Set();
   let activityBudgetLeft =
     !isEnhanced && allocation && allocation.hasMaxBudget && Number.isFinite(allocation.remainingActivityAllowance)
       ? allocation.remainingActivityAllowance
@@ -386,38 +397,77 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
       ? allocation.enhancedActivityAllowance
       : null;
 
+  const parseNumericCost = (val) => {
+    if (!val || /^free\b/i.test(String(val).trim())) return 0;
+    const rawStr = String(val);
+    const numMatch = rawStr.replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
+    const numVal = numMatch ? parseFloat(numMatch[0]) : 0;
+    if (currency === 'INR' && /\$|usd/i.test(rawStr)) return Math.round(numVal * 84);
+    if (currency === 'USD' && /₹|rs\.?|inr/i.test(rawStr)) return Math.max(1, Math.round(numVal / 84));
+    return numVal;
+  };
+
+  const formatCostForCur = (val) => {
+    if (!val || /^free\b/i.test(String(val).trim())) return 'Free';
+    const rawStr = String(val);
+    const numMatch = rawStr.replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
+    const numVal = numMatch ? parseFloat(numMatch[0]) : null;
+    if (numVal === null) return rawStr;
+    if (currency === 'INR' && /\$|usd/i.test(rawStr)) return `₹${Math.round(numVal * 84).toLocaleString('en-IN')}`;
+    if (currency === 'USD' && /₹|rs\.?|inr/i.test(rawStr)) return `$${Math.max(1, Math.round(numVal / 84))}`;
+    return rawStr;
+  };
+
+  const regionOrder = destData?.attractions
+    ? [...new Set(destData.attractions.map((a) => a.region).filter(Boolean))]
+    : [];
+
   for (let i = 1; i <= daysCount; i++) {
     const dayTheme = destData?.themes[(i - 1) % destData.themes.length] || themePool[(i - 1) % themePool.length];
+    const targetRegion = regionOrder.length > 0 ? regionOrder[(i - 1) % regionOrder.length] : null;
     const dayActivities = [];
 
     ['Morning', 'Afternoon', 'Evening'].forEach((slot, slotIdx) => {
       let actTitle, actDesc, actLoc, actCost, actTips;
+      let pickedAttraction = null;
 
-      if (destData && destData.attractions.length >= i * 3) {
-        const attraction = destData.attractions[((i - 1) * 3 + slotIdx) % destData.attractions.length];
-        if (isPremiumLuxury) {
-          actTitle = `${slot} VIP Private: ${attraction.name}`;
-          actDesc = `Private concierge-led VIP access to ${attraction.name} in ${attraction.location}. Curated for ${interestTags.join(', ')} with chauffeur transfers.`;
-          actLoc = attraction.location;
-          actCost = attraction.cost.luxury || (currency === 'USD' ? '$90' : '₹2,500');
-          actTips = `${attraction.tip} (Includes private guide & skip-the-line privileges.)`;
-        } else {
-          actTitle = isEnhanced ? `${slot} Upgraded: ${attraction.name}` : `${slot}: ${attraction.name}`;
-          actDesc = `Experience ${attraction.name} situated in ${attraction.location}. Customized for ${interestTags.join(', ')}.`;
-          actLoc = attraction.location;
-          const actTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
-            ? allocation.stayTier
-            : effectiveTier;
-          actCost = attraction.cost[actTier] || attraction.cost.moderate || (currency === 'USD' ? '$20' : '₹500');
-          actTips = attraction.tip;
+      if (destData && destData.attractions.length > 0) {
+        const candidates = destData.attractions.filter((a) => !usedAttractions.has(a.name));
+        const pool = candidates.length > 0 ? candidates : destData.attractions;
+        pickedAttraction =
+          (targetRegion && pool.find((a) => a.region === targetRegion && (!a.slot || a.slot === slot))) ||
+          (targetRegion && pool.find((a) => a.region === targetRegion)) ||
+          pool.find((a) => !a.slot || a.slot === slot) ||
+          pool[0];
+
+        if (pickedAttraction) {
+          usedAttractions.add(pickedAttraction.name);
+          if (isPremiumLuxury) {
+            actTitle = `VIP Private: ${pickedAttraction.name}`;
+            actDesc = `Private concierge-led VIP access to ${pickedAttraction.name} in ${pickedAttraction.location}. Curated for ${interestTags.join(', ')} with chauffeur transfers.`;
+            actLoc = pickedAttraction.location;
+            actCost = pickedAttraction.cost.luxury || (currency === 'USD' ? '$90' : '₹2,500');
+            actTips = `${pickedAttraction.tip} (Includes private guide & skip-the-line privileges.)`;
+          } else {
+            actTitle = isEnhanced ? `Upgraded: ${pickedAttraction.name}` : pickedAttraction.name;
+            actDesc = `Experience ${pickedAttraction.name} situated in ${pickedAttraction.location}. Customized for ${interestTags.join(', ')}.`;
+            actLoc = pickedAttraction.location;
+            const actTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
+              ? allocation.stayTier
+              : effectiveTier;
+            actCost = pickedAttraction.cost[actTier] || pickedAttraction.cost.moderate || (currency === 'USD' ? '$20' : '₹500');
+            actTips = pickedAttraction.tip;
+          }
         }
-      } else {
+      }
+
+      if (!pickedAttraction) {
         const gen = genericActivities[slotIdx];
         actTitle = isPremiumLuxury
-          ? `${slot} VIP Private: ${gen.title(destination)}`
+          ? `VIP Private: ${gen.title(destination)}`
           : isEnhanced
-          ? `${slot} Upgraded: ${gen.title(destination)}`
-          : `${slot}: ${gen.title(destination)}`;
+          ? `Upgraded: ${gen.title(destination)}`
+          : gen.title(destination);
         actDesc = isPremiumLuxury
           ? `Private guided VIP experience: ${gen.desc(destination)}`
           : gen.desc(destination);
@@ -433,54 +483,74 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
           : gen.tips;
       }
 
-      // Ensure attraction cost matches target itinerary currency using documented planning rate (1 USD = 84 INR)
-      if (actCost && !/^free\b/i.test(String(actCost).trim())) {
-        const rawStr = String(actCost);
-        const numMatch = rawStr.replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
-        const numVal = numMatch ? parseFloat(numMatch[0]) : null;
-        if (numVal !== null) {
-          if (currency === 'INR' && /\$|usd/i.test(rawStr)) {
-            actCost = `₹${Math.round(numVal * 84).toLocaleString('en-IN')}`;
-          } else if (currency === 'USD' && /₹|rs\.?|inr/i.test(rawStr)) {
-            actCost = `$${Math.max(1, Math.round(numVal / 84))}`;
-          }
-        }
-      }
+      actCost = formatCostForCur(actCost);
 
-      // Enforce remainingActivityAllowance in constrained procedural fallback via genuine substitution (never relabel paid attractions as Free)
+      // Enforce remainingActivityAllowance via same-region / affordable curated swap first, then slot-aware non-repeating fallback
       if (activityBudgetLeft !== null) {
-        const numMatch = String(actCost || '').replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
-        const parsedAct = numMatch ? parseFloat(numMatch[0]) : 0;
+        const parsedAct = parseNumericCost(actCost);
         if (parsedAct > activityBudgetLeft) {
-          const freeAlternatives = [
-            {
-              title: `${slot}: Public Promenade & Neighbourhood Walk (${geoCenter.normalized})`,
-              desc: `Take a self-guided walk through public streets, waterfronts, or local markets in ${geoCenter.normalized}.`,
-              loc: `Central Public Quarter, ${geoCenter.normalized}`,
-              cost: 'Free',
-              tips: 'Comfortable walking footwear recommended; no admission ticket required for public streets.'
-            },
-            {
-              title: `${slot}: Local Street Food & Tea Break (Included in Food Budget)`,
-              desc: `Pause for regional snacks or tea at a local eatery covered under your daily food allowance.`,
-              loc: `Local Market Area, ${geoCenter.normalized}`,
-              cost: 'Free',
-              tips: 'Covered by your daily food budget allowance.'
-            },
-            {
-              title: `${slot}: Sunset Viewpoint & Leisure Rest`,
-              desc: `Relax at a free public park, ghat, or scenic viewpoint and enjoy the evening atmosphere.`,
-              loc: `Public Scenic Point, ${geoCenter.normalized}`,
-              cost: 'Free',
-              tips: 'Arrive before dusk for pleasant views without entry fees.'
+          let replaced = false;
+          if (destData && destData.attractions.length > 0) {
+            const actTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
+              ? allocation.stayTier
+              : effectiveTier;
+            const affordablePool = destData.attractions.filter((a) => {
+              if (usedAttractions.has(a.name)) return false;
+              const c = parseNumericCost(formatCostForCur(a.cost[actTier] || a.cost.budget || 'Free'));
+              return c <= activityBudgetLeft;
+            });
+            const sameRegionAlt =
+              (targetRegion && affordablePool.find((a) => a.region === targetRegion && (!a.slot || a.slot === slot))) ||
+              (targetRegion && affordablePool.find((a) => a.region === targetRegion)) ||
+              affordablePool.find((a) => !a.slot || a.slot === slot) ||
+              affordablePool[0];
+            if (sameRegionAlt) {
+              usedAttractions.add(sameRegionAlt.name);
+              const altCost = formatCostForCur(sameRegionAlt.cost[actTier] || sameRegionAlt.cost.budget || 'Free');
+              actTitle = sameRegionAlt.name;
+              actDesc = `Explore ${sameRegionAlt.name} in ${sameRegionAlt.location}, selected to fit your remaining activity budget.`;
+              actLoc = sameRegionAlt.location;
+              actCost = altCost;
+              actTips = sameRegionAlt.tip;
+              activityBudgetLeft -= parseNumericCost(altCost);
+              replaced = true;
             }
-          ];
-          const alt = freeAlternatives[(i + slotIdx) % freeAlternatives.length];
-          actTitle = alt.title;
-          actDesc = alt.desc;
-          actLoc = alt.loc;
-          actCost = alt.cost;
-          actTips = alt.tips;
+          }
+
+          if (!replaced) {
+            const slotPools = {
+              Morning: [
+                { key: 'm-walk', title: `Historic Quarter & Morning Walk (${geoCenter.normalized})`, desc: `Take a self-guided morning walk through heritage lanes and public spaces in ${geoCenter.normalized}.`, loc: `Central Quarter, ${geoCenter.normalized}`, cost: 'Free', tips: 'Start early for cooler temperatures; no entry ticket required for public streets.' },
+                { key: 'm-market', title: `Morning Local Market & Artisan Stroll`, desc: `Browse fresh produce, spice stalls, and local crafts at an open neighborhood market.`, loc: `Old Market Area, ${geoCenter.normalized}`, cost: 'Free', tips: 'Ideal for morning photography and observing daily local life.' },
+                { key: 'm-park', title: `Public Botanical Garden & Morning Stroll`, desc: `Enjoy shaded walking paths and open green spaces in ${geoCenter.normalized}.`, loc: `Municipal Park Area, ${geoCenter.normalized}`, cost: 'Free', tips: 'Bring a refillable water bottle for a relaxed morning pace.' }
+              ],
+              Afternoon: [
+                { key: 'a-craft', title: `Cultural Precinct & Neighborhood Exploration`, desc: `Explore civic architecture, public squares, and shaded courtyards in ${geoCenter.normalized}.`, loc: `Civic Center, ${geoCenter.normalized}`, cost: 'Free', tips: 'Midday is ideal for shaded arcades and indoor public galleries.' },
+                { key: 'a-leisure', title: `Self-Paced Leisure & Local Refreshment Break`, desc: `Take an unhurried midday pause at a local cafe or shaded square covered by your daily food budget.`, loc: `Main Bazaar Area, ${geoCenter.normalized}`, cost: 'Free', tips: 'Ordinary meals and refreshments are already accounted for in your food allocation.' },
+                { key: 'a-waterfront', title: `Shaded Promenade & Waterfront Walk`, desc: `Stroll along accessible public waterfronts or riverside walkways in ${geoCenter.normalized}.`, loc: `Waterfront Promenade, ${geoCenter.normalized}`, cost: 'Free', tips: 'Carry sun protection during afternoon hours.' }
+              ],
+              Evening: [
+                { key: 'e-sunset', title: `Sunset Viewpoint & Evening Promenade`, desc: `Unwind at a free public park, ghat, or coastal viewpoint during the golden hour.`, loc: `Public Scenic Point, ${geoCenter.normalized}`, cost: 'Free', tips: 'Arrive before dusk for pleasant views without entry fees.' },
+                { key: 'e-bazaar', title: `Evening Bazaar & Cultural Street Walk`, desc: `Experience illuminated evening streets, local snacks, and public plazas in ${geoCenter.normalized}.`, loc: `Evening Market District, ${geoCenter.normalized}`, cost: 'Free', tips: 'A great way to wrap up the day on foot without extra ticket expenses.' },
+                { key: 'e-rest', title: `Self-Paced Evening Leisure & Local Exploration`, desc: `Spend a flexible evening exploring nearby lanes or resting at your accommodation.`, loc: `${geoCenter.normalized}`, cost: 'Free', tips: 'Keeps your schedule relaxed and comfortably within budget.' }
+              ]
+            };
+            const pool = slotPools[slot] || slotPools.Afternoon;
+            const unused = pool.find((item) => !usedFallbackKeys.has(item.key)) || {
+              key: `leisure-${i}-${slot}`,
+              title: `Self-Paced ${slot} Leisure (${geoCenter.normalized})`,
+              desc: `Flexible ${slot.toLowerCase()} window for independent local exploration or rest in ${geoCenter.normalized}.`,
+              loc: targetRegion ? `${targetRegion}, ${geoCenter.normalized}` : geoCenter.normalized,
+              cost: 'Free',
+              tips: 'No admission fee required.'
+            };
+            usedFallbackKeys.add(unused.key);
+            actTitle = unused.title;
+            actDesc = unused.desc;
+            actLoc = unused.loc;
+            actCost = unused.cost;
+            actTips = unused.tips;
+          }
         } else {
           activityBudgetLeft -= parsedAct;
         }
@@ -532,13 +602,24 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
     journeyContext: journeyContext || null
   });
 
+  const travelerPhrase = formatTravelerPhrase(travelers, count);
   const summary = isPremiumLuxury
-    ? `An ultra-premium VIP ${daysCount}-day luxury journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s), pairing 5-star stays and chauffeur transit with private concierge experiences.`
+    ? `An ultra-premium VIP ${daysCount}-day luxury journey across ${geoCenter.normalized} for ${travelerPhrase}, pairing 5-star stays and chauffeur transit with private concierge experiences.`
     : isEnhanced
-    ? `An upgraded, ${effectiveTier}-tier ${daysCount}-day journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s). Unlocks elevated stays, private transfers, and curated regional culinary experiences.`
-    : `A carefully curated ${daysCount}-day ${effectiveTier} journey across ${geoCenter.normalized} for ${count} ${travelers} traveler(s) tailored to your selected travel tier.`;
+    ? `An upgraded, ${effectiveTier}-tier ${daysCount}-day journey across ${geoCenter.normalized} for ${travelerPhrase}. Unlocks elevated stays, private transfers, and curated regional culinary experiences.`
+    : `A carefully curated ${daysCount}-day ${effectiveTier} journey across ${geoCenter.normalized} for ${travelerPhrase} tailored to your selected travel tier.`;
 
-  rawPlan.summary = summary;
+  const finalized = finalizeItinerary({
+    itinerary: rawPlan.itinerary,
+    summary,
+    destination: geoCenter.normalized,
+    duration: daysCount,
+    travelers,
+    travelerCount: count,
+    preferredTier: effectiveTier
+  });
+  rawPlan.itinerary = finalized.itinerary;
+  rawPlan.summary = finalized.summary;
   rawPlan.estimatedCost = validatedCost;
 
   return rawPlan;
@@ -560,7 +641,8 @@ function synthesizeItinerary(params) {
     maxBudget = null,
     transportPreference = 'recommend',
     journeyType = 'round_trip',
-    includeIntercityInBudget = false
+    includeIntercityInBudget = false,
+    weatherSnapshot = null
   } = params;
   const normDest = destination.trim().toLowerCase();
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
@@ -685,11 +767,65 @@ function synthesizeItinerary(params) {
   strictPlan.transportPreference = cleanTransport;
   strictPlan.journeyType = cleanJourneyType;
   strictPlan.includeIntercityInBudget = cleanIncludeIntercity;
+  const finalizedStrict = finalizeItinerary({
+    itinerary: strictPlan.itinerary,
+    summary: strictPlan.summary,
+    destination: geoCenter.normalized,
+    duration: strictPlan.duration,
+    travelers,
+    travelerCount: count,
+    preferredTier: strictTier,
+    weatherSnapshot
+  });
+  strictPlan.itinerary = finalizedStrict.itinerary;
+  strictPlan.summary = finalizedStrict.summary;
+  strictPlan.accommodationRecommendations = buildAccommodationRecommendations({
+    destination: geoCenter.normalized,
+    country: geoCenter.country,
+    planType: 'strict',
+    preferredTier: strictTier,
+    estimatedCost: strictPlan.estimatedCost,
+    travelerCount: count,
+    travelers,
+    duration: strictPlan.duration,
+    currency: currCode,
+    dateMode: params.dateMode || null,
+    startDate: params.startDate || null,
+    endDate: params.endDate || null,
+    itinerary: strictPlan.itinerary
+  });
 
   enhancedPlan.source = cleanSource;
   enhancedPlan.transportPreference = cleanTransport;
   enhancedPlan.journeyType = cleanJourneyType;
   enhancedPlan.includeIntercityInBudget = cleanIncludeIntercity;
+  const finalizedEnhanced = finalizeItinerary({
+    itinerary: enhancedPlan.itinerary,
+    summary: enhancedPlan.summary,
+    destination: geoCenter.normalized,
+    duration: enhancedPlan.duration,
+    travelers,
+    travelerCount: count,
+    preferredTier: enhancedTier,
+    weatherSnapshot
+  });
+  enhancedPlan.itinerary = finalizedEnhanced.itinerary;
+  enhancedPlan.summary = finalizedEnhanced.summary;
+  enhancedPlan.accommodationRecommendations = buildAccommodationRecommendations({
+    destination: geoCenter.normalized,
+    country: geoCenter.country,
+    planType: 'enhanced',
+    preferredTier: enhancedTier,
+    estimatedCost: enhancedPlan.estimatedCost,
+    travelerCount: count,
+    travelers,
+    duration: enhancedPlan.duration,
+    currency: currCode,
+    dateMode: params.dateMode || null,
+    startDate: params.startDate || null,
+    endDate: params.endDate || null,
+    itinerary: enhancedPlan.itinerary
+  });
 
   return {
     source: cleanSource,
@@ -737,6 +873,18 @@ function synthesizeItinerary(params) {
     },
     summary: strictPlan.summary,
     estimatedCost: strictPlan.estimatedCost,
+    accommodationRecommendations: strictPlan.accommodationRecommendations,
+    weatherSnapshot: weatherSnapshot || null,
+    packingChecklist: generatePackingChecklist({
+      destination: geoCenter.normalized,
+      country: geoCenter.country,
+      duration: strictPlan.duration,
+      travelers,
+      travelerCount: count,
+      interests,
+      weather: weatherSnapshot,
+      itinerary: strictPlan.itinerary
+    }),
     itinerary: strictPlan.itinerary
   };
 }
@@ -913,7 +1061,10 @@ async function generateTripPlan(params) {
     source: source && typeof source === 'string' && source.trim() ? source.trim() : null,
     transportPreference: effectiveTransportPreference,
     journeyType: journeyType || 'round_trip',
-    includeIntercityInBudget: Boolean(includeIntercityInBudget)
+    includeIntercityInBudget: Boolean(includeIntercityInBudget),
+    dateMode: dateMode || null,
+    startDate: startDate || null,
+    endDate: endDate || null
   };
 
   const tierDescriptions = {
@@ -943,6 +1094,7 @@ async function generateTripPlan(params) {
 - Travelers: ${travelers} (${count} ${count === 1 ? 'traveler' : 'travelers'})
 - Interests: ${ctx.interests.join(', ')}
 - Target Currency: ${currCode} (symbol: ${currSym})
+- Accommodation Context: ${adaptiveAllocation.effectiveChoices.stay} stay tier, ${currSym}${adaptiveAllocation.components.stay} total stay allocation across ${Math.max(daysCount - 1, 1)} night(s) and ${Math.ceil(count / 2)} room(s).
 ${weatherContextLine ? `${weatherContextLine}\n` : ''}${allocationBlock}
 
 Strict Requirements:
@@ -950,10 +1102,12 @@ Strict Requirements:
 2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Heritage Old Town Walk"). Do NOT include "Day 1:" prefix.
 3. Each day MUST have EXACTLY 3 distinct activities: "Morning", "Afternoon", and "Evening".
 4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
-5. All activities MUST be geographically accurate for ${geo.normalized} (e.g., never suggest beaches/sea-views in landlocked cities) and respect local religious/cultural dress & photography rules.
-6. Do NOT invent unverified hotels, restaurants, exclusive darshan lounges, private temple access, or tax-free shopping claims; do NOT make unsupported claims about attraction admission fees, photography permissions, or unrealistic transport; use cautious wording and realistic generic recommendations when details are uncertain, and treat all costs as estimates.
-7. Do NOT list ordinary daily meals or ordinary local transport (autos/cabs/buses) as separately priced activities—daily food and transport allowances are already budgeted separately.
-8. Output raw JSON only matching this schema:
+5. All activities MUST be geographically coherent per day (group nearby sights in the same zone/region to avoid unnecessary cross-city travel), geographically accurate for ${geo.normalized} (e.g., never suggest beaches/sea-views in landlocked cities), and respect local religious/cultural dress & photography rules.
+6. Sequence Morning, Afternoon, and Evening activities logically for the time of day (no sunset activities in Morning, no sunrise/early-morning tips in Evening), keep a reasonable sightseeing workload, avoid repeating generic activities, and ensure each day title accurately reflects that day's scheduled activities.
+7. Choose weather-appropriate activities and destination-appropriate local transportation; respect your effective service tiers and remaining activity allowance; do NOT invent unverified hotels, confirmed fares, opening hours, guaranteed events, exclusive darshan lounges, or private temple access.
+8. Do NOT list ordinary daily meals or ordinary local transport (autos/cabs/buses) as separately priced activities—daily food and transport allowances are already budgeted separately.
+9. Optionally include "accommodationAreas" (up to 3 neighborhoods/zones matching the ${adaptiveAllocation.effectiveChoices.stay} stay tier with "areaName", "suitability", "advantages" array — never invent hotel names, prices, or star ratings).
+10. Output raw JSON only matching this schema:
 {
   "summary": "2 sentence overview",
   "itinerary": [
@@ -1036,6 +1190,7 @@ Strict Requirements:
 - Travelers: ${travelers} (${count} ${count === 1 ? 'traveler' : 'travelers'})
 - Interests: ${ctx.interests.join(', ')}
 - Target Currency: ${currCode} (symbol: ${currSym})
+- Accommodation Context: ${preEnhancedAllocation.effectiveChoices.stay} stay tier, ${currSym}${preEnhancedAllocation.components.stay} total stay allocation across ${Math.max(daysCount - 1, 1)} night(s) and ${Math.ceil(count / 2)} room(s).
 ${indicativeTarget ? `- Indicative Upgrade Budget Reference (soft target ~25-50% above primary, not a strict cap): ~${currSym}${indicativeTarget}` : ''}
 
 Strict Requirements:
@@ -1043,9 +1198,10 @@ Strict Requirements:
 2. For each day, provide ONLY the concise theme/highlight as "title" (e.g. "Private Sunrise Sail & Heritage Walk"). Do NOT include "Day 1:" prefix.
 3. Each day MUST have EXACTLY 3 distinct upgraded activities: "Morning", "Afternoon", and "Evening".${isDoubleLuxury ? ' Choose genuinely premium, realistic experiences that elevate the standard luxury plan.' : ''}
 4. Keep activity descriptions and tips concise (1-2 punchy sentences) so the JSON is compact.
-5. All activities MUST be geographically accurate for ${geo.normalized} and respect local religious/cultural norms. Do NOT invent unverified private temple access, exclusive darshan lounges, or private museum concerts; keep upgrades realistic and practical.
+5. All activities MUST be geographically coherent per day (group nearby sights in the same zone/region), geographically accurate for ${geo.normalized}, and respect local religious/cultural norms. Sequence Morning, Afternoon, and Evening activities logically, avoid repeating generic fillers, ensure day titles match scheduled activities, and use destination-appropriate transport. Do NOT invent unverified hotels, confirmed fares, opening hours, guaranteed events, private temple access, or exclusive darshan lounges.
 6. Do NOT list ordinary daily meals or ordinary local transport as separately priced activities—daily food and transport allowances are already budgeted separately.
-7. Output raw JSON only matching this schema:
+7. Optionally include "accommodationAreas" (up to 3 neighborhoods/zones matching the ${preEnhancedAllocation.effectiveChoices.stay} stay tier with "areaName", "suitability", "advantages" array — never invent hotel names, prices, or star ratings).
+8. Output raw JSON only matching this schema:
 {
   "summary": "2 sentence upgraded overview",
   "itinerary": [
@@ -1124,6 +1280,7 @@ Strict Requirements:
           travelerCount: count,
           interests: ctx.interests,
           summary: strictResponse.parsed.summary || `A curated ${strictTier} exploration of ${geo.normalized}.`,
+          accommodationAreas: Array.isArray(strictResponse.parsed.accommodationAreas) ? strictResponse.parsed.accommodationAreas : null,
           itinerary: strictResponse.parsed.itinerary
         },
         enhancedPlan: {
@@ -1135,6 +1292,7 @@ Strict Requirements:
           travelerCount: count,
           interests: ctx.interests,
           summary: enhancedResponse.parsed.summary || `An upgraded ${enhancedTier} experience of ${geo.normalized}.`,
+          accommodationAreas: Array.isArray(enhancedResponse.parsed.accommodationAreas) ? enhancedResponse.parsed.accommodationAreas : null,
           itinerary: enhancedResponse.parsed.itinerary
         },
         upgradeDetails: {
@@ -1384,6 +1542,35 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
     journeyContext: ctx.journeyContext || null
   });
   parsed.strictPlan.estimatedCost = validatedStrictCost;
+  const finalizedStrictAI = finalizeItinerary({
+    itinerary: parsed.strictPlan.itinerary,
+    summary: parsed.strictPlan.summary,
+    destination: ctx.geo.normalized,
+    duration: ctx.duration,
+    travelers: ctx.travelers,
+    travelerCount: ctx.count,
+    preferredTier: strictTier,
+    weatherSnapshot: ctx.weatherSnapshot
+  });
+  parsed.strictPlan.itinerary = finalizedStrictAI.itinerary;
+  parsed.strictPlan.summary = finalizedStrictAI.summary;
+  parsed.strictPlan.accommodationRecommendations = buildAccommodationRecommendations({
+    destination: ctx.geo.normalized,
+    country: ctx.geo.country,
+    planType: 'strict',
+    preferredTier: strictTier,
+    estimatedCost: validatedStrictCost,
+    travelerCount: ctx.count,
+    travelers: ctx.travelers,
+    duration: ctx.duration,
+    currency: ctx.currCode,
+    dateMode: ctx.dateMode || null,
+    startDate: ctx.startDate || null,
+    endDate: ctx.endDate || null,
+    itinerary: parsed.strictPlan.itinerary,
+    aiAccommodationAreas: parsed.strictPlan.accommodationAreas || null
+  });
+  delete parsed.strictPlan.accommodationAreas;
 
   // Execute independent budget validation on Enhanced Plan as an optional upgraded experience (no hard ceiling)
   const enhancedAllocation = ctx.enhancedAllocation || allocateSelectiveEnhancedBudget({
@@ -1405,6 +1592,35 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
     journeyContext: ctx.journeyContext || null
   });
   parsed.enhancedPlan.estimatedCost = validatedEnhancedCost;
+  const finalizedEnhancedAI = finalizeItinerary({
+    itinerary: parsed.enhancedPlan.itinerary,
+    summary: parsed.enhancedPlan.summary,
+    destination: ctx.geo.normalized,
+    duration: ctx.duration,
+    travelers: ctx.travelers,
+    travelerCount: ctx.count,
+    preferredTier: enhancedTier,
+    weatherSnapshot: ctx.weatherSnapshot
+  });
+  parsed.enhancedPlan.itinerary = finalizedEnhancedAI.itinerary;
+  parsed.enhancedPlan.summary = finalizedEnhancedAI.summary;
+  parsed.enhancedPlan.accommodationRecommendations = buildAccommodationRecommendations({
+    destination: ctx.geo.normalized,
+    country: ctx.geo.country,
+    planType: 'enhanced',
+    preferredTier: enhancedTier,
+    estimatedCost: validatedEnhancedCost,
+    travelerCount: ctx.count,
+    travelers: ctx.travelers,
+    duration: ctx.duration,
+    currency: ctx.currCode,
+    dateMode: ctx.dateMode || null,
+    startDate: ctx.startDate || null,
+    endDate: ctx.endDate || null,
+    itinerary: parsed.enhancedPlan.itinerary,
+    aiAccommodationAreas: parsed.enhancedPlan.accommodationAreas || null
+  });
+  delete parsed.enhancedPlan.accommodationAreas;
 
   const strictMax = validatedStrictCost?.max;
   const enhancedMax = validatedEnhancedCost?.max;
@@ -1462,12 +1678,14 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
     country: ctx.geo.country,
     duration: ctx.duration,
     travelers: ctx.travelers,
+    travelerCount: ctx.count,
     interests: ctx.interests,
     weather: ctx.weatherSnapshot,
     itinerary: parsed.strictPlan.itinerary
   });
   parsed.summary = parsed.strictPlan.summary;
   parsed.estimatedCost = parsed.strictPlan.estimatedCost;
+  parsed.accommodationRecommendations = parsed.strictPlan.accommodationRecommendations;
   parsed.itinerary = parsed.strictPlan.itinerary;
 
   return parsed;
@@ -1550,9 +1768,9 @@ User Refinement Request: "${instruction}"
 
 Instructions:
 1. Update the itinerary based ONLY on the user's request (e.g. swap activity, change pace, make kid-friendly, add adventure, optimize budget).
-2. Keep the same day structure and Morning/Afternoon/Evening slots, geographically accurate for ${geo.normalized}, and do not invent unverified exclusive access.
+2. Keep the same day structure and Morning/Afternoon/Evening slots, geographically coherent per day for ${geo.normalized}, time-slot appropriate (no sunset in morning, no sunrise in evening), no repetitive fillers, and do not invent unverified hotels, fares, opening hours, or exclusive access.
 3. Do NOT list ordinary daily meals or ordinary local transport as separately priced activities.
-4. Keep clean titles without "Day 1:" prefixes.
+4. Keep clean titles without "Day 1:" or "Morning:" prefixes, and ensure each day title matches its scheduled activities.
 5. Output valid, raw JSON only matching this schema:
 {
   "itinerary": [
@@ -1620,18 +1838,46 @@ Instructions:
           journeyContext: effectiveJourneyContext
         });
 
+        const finalizedRefined = finalizeItinerary({
+          itinerary: parsed.itinerary,
+          summary: safeExisting.summary || '',
+          destination: geo.normalized,
+          duration: effectiveDuration,
+          travelers: safeExisting.travelers || 'solo',
+          travelerCount: effectiveTravelerCount,
+          preferredTier: effectiveTier,
+          weatherSnapshot
+        });
+
         return {
           success: true,
-          itinerary: parsed.itinerary,
+          itinerary: finalizedRefined.itinerary,
+          summary: finalizedRefined.summary,
           estimatedCost: updatedCost,
+          accommodationRecommendations: buildAccommodationRecommendations({
+            destination: geo.normalized,
+            country: geo.country,
+            planType: safeExisting.planType || 'strict',
+            preferredTier: effectiveTier,
+            estimatedCost: updatedCost,
+            travelerCount: effectiveTravelerCount,
+            travelers: safeExisting.travelers || 'solo',
+            duration: effectiveDuration,
+            currency: currCode,
+            dateMode: safeExisting.dateMode || null,
+            startDate: safeExisting.startDate || null,
+            endDate: safeExisting.endDate || null,
+            itinerary: finalizedRefined.itinerary
+          }),
           packingChecklist: generatePackingChecklist({
             destination: geo.normalized,
             country: geo.country,
             duration: effectiveDuration,
             travelers: safeExisting.travelers || 'solo',
+            travelerCount: effectiveTravelerCount,
             interests: safeExisting.interests || [],
             weather: weatherSnapshot,
-            itinerary: parsed.itinerary,
+            itinerary: finalizedRefined.itinerary,
             existingChecklist
           }),
           budget: effectiveTier,
@@ -1690,18 +1936,46 @@ Instructions:
     journeyContext: effectiveJourneyContext
   });
 
+  const finalizedFb = finalizeItinerary({
+    itinerary: modifiedItinerary,
+    summary: safeExisting.summary || '',
+    destination: geo.normalized,
+    duration: finalDuration,
+    travelers: safeExisting.travelers || 'solo',
+    travelerCount: effectiveTravelerCount,
+    preferredTier: effectiveTier,
+    weatherSnapshot
+  });
+
   return {
     success: true,
-    itinerary: modifiedItinerary,
+    itinerary: finalizedFb.itinerary,
+    summary: finalizedFb.summary,
     estimatedCost: updatedCost,
+    accommodationRecommendations: buildAccommodationRecommendations({
+      destination: geo.normalized,
+      country: geo.country,
+      planType: safeExisting.planType || 'strict',
+      preferredTier: effectiveTier,
+      estimatedCost: updatedCost,
+      travelerCount: effectiveTravelerCount,
+      travelers: safeExisting.travelers || 'solo',
+      duration: finalDuration,
+      currency: currCode,
+      dateMode: safeExisting.dateMode || null,
+      startDate: safeExisting.startDate || null,
+      endDate: safeExisting.endDate || null,
+      itinerary: finalizedFb.itinerary
+    }),
     packingChecklist: generatePackingChecklist({
       destination: geo.normalized,
       country: geo.country,
       duration: finalDuration,
       travelers: safeExisting.travelers || 'solo',
+      travelerCount: effectiveTravelerCount,
       interests: safeExisting.interests || [],
       weather: weatherSnapshot,
-      itinerary: modifiedItinerary,
+      itinerary: finalizedFb.itinerary,
       existingChecklist
     }),
     budget: effectiveTier,

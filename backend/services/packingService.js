@@ -317,62 +317,92 @@ function generatePackingChecklist({
     addItem({ id: 'acc-laundry', canonicalId: 'laundry_bag', item: 'Travel Laundry Bag & Detergent Sheets', category: 'Accessories', quantity: 1, quantityScope: scope, priority: 'recommended', reason: `Recommended for clothing reuse on ${days}-day trip.`, recommendationSource: 'essential' });
   }
 
-  // 2. Multi-Day Weather Rules (skipped when undecided or unavailable)
-  const isAllSeasonal = profile.mode === 'month' || (profile.forecastDays.length === 0 && profile.seasonalDays.length > 0);
-  const wxSource = isAllSeasonal ? 'seasonal_guidance' : 'weather_forecast';
+  // 2. Multi-Day Weather Rules (distinguishing forecast, seasonal, and mixed coverage)
+  const formatWeatherReason = (daysArr, forecastMsg, mixedMsg, seasonalMsg) => {
+    const hasForecast = daysArr.some((d) => profile.forecastDays.includes(d));
+    const hasSeasonal = daysArr.some((d) => profile.seasonalDays.includes(d)) ||
+      (profile.forecastDays.length === 0 && profile.seasonalDays.length > 0);
+    if (hasForecast && !hasSeasonal) {
+      return { reason: forecastMsg, source: 'weather_forecast', daysRef: daysArr };
+    }
+    if (hasForecast && hasSeasonal) {
+      return {
+        reason: mixedMsg,
+        source: 'mixed_forecast_and_seasonal',
+        daysRef: daysArr.filter((d) => profile.forecastDays.includes(d))
+      };
+    }
+    return { reason: seasonalMsg, source: 'seasonal_guidance', daysRef: [] };
+  };
+
   if (profile.rainDays.length > 0) {
     const dText = formatDayList(profile.rainDays);
-    const hasForecastRain = profile.rainDays.some((d) => profile.forecastDays.includes(d));
-    const reason = !hasForecastRain
-      ? 'Rain protection recommended based on typical seasonal conditions.'
-      : `Rain forecast on ${dText}.`;
-    addItem({ id: 'wx-rain-1', canonicalId: 'rain_protection', item: 'Compact Umbrella / Waterproof Raincoat', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: hasForecastRain ? profile.rainDays : [], recommendationSource: hasForecastRain ? 'weather_forecast' : 'seasonal_guidance' });
-    addItem({ id: 'wx-rain-2', canonicalId: 'waterproof_pouch', item: 'Waterproof Bag / Electronics Rain Cover', category: 'Accessories', quantity: 1, quantityScope: scope, priority: 'recommended', reason, recommendedForDays: hasForecastRain ? profile.rainDays : [], recommendationSource: hasForecastRain ? 'weather_forecast' : 'seasonal_guidance' });
+    const wx = formatWeatherReason(
+      profile.rainDays,
+      `Rain forecast on ${dText}.`,
+      `Rain expected on ${dText}, based on available forecasts and seasonal estimates.`,
+      'Rain protection recommended based on typical seasonal conditions.'
+    );
+    addItem({ id: 'wx-rain-1', canonicalId: 'rain_protection', item: 'Compact Umbrella / Waterproof Raincoat', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
+    addItem({ id: 'wx-rain-2', canonicalId: 'waterproof_pouch', item: 'Waterproof Bag / Electronics Rain Cover', category: 'Accessories', quantity: 1, quantityScope: scope, priority: 'recommended', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
   }
 
   if (profile.coldDays.length > 0) {
     const dText = formatDayList(profile.coldDays);
-    const hasForecastCold = profile.coldDays.some((d) => profile.forecastDays.includes(d));
-    const reason = !hasForecastCold
-      ? `Warm layers recommended based on typical seasonal temperatures (around ${profile.lowestMinTemp}°C).`
-      : `Minimum forecast temperature of ${profile.lowestMinTemp}°C (${dText}).`;
-    addItem({ id: 'wx-cold-1', canonicalId: 'warm_jacket', item: 'Warm Fleece / Insulated Jacket', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: hasForecastCold ? profile.coldDays : [], recommendationSource: hasForecastCold ? 'weather_forecast' : 'seasonal_guidance' });
+    const wx = formatWeatherReason(
+      profile.coldDays,
+      `Minimum forecast temperature of ${profile.lowestMinTemp}°C (${dText}).`,
+      `Cool temperatures (around ${profile.lowestMinTemp}°C) expected on ${dText}, based on available forecasts and seasonal estimates.`,
+      `Warm layers recommended based on typical seasonal temperatures (around ${profile.lowestMinTemp}°C).`
+    );
+    addItem({ id: 'wx-cold-1', canonicalId: 'warm_jacket', item: 'Warm Fleece / Insulated Jacket', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
   }
 
   if (profile.veryColdDays.length > 0 || profile.snowDays.length > 0) {
     const daysRef = [...new Set([...profile.veryColdDays, ...profile.snowDays])];
     const dText = formatDayList(daysRef);
-    const hasForecastVC = daysRef.some((d) => profile.forecastDays.includes(d));
-    const reason = !hasForecastVC
-      ? 'Very cold or snowy seasonal conditions typically expected.'
-      : `Very cold / snow conditions forecast (${dText}).`;
-    addItem({ id: 'wx-vcold-1', canonicalId: 'thermals', item: 'Thermal Base Layers (Top & Bottom)', category: 'Clothing', quantity: 2, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: hasForecastVC ? daysRef : [], recommendationSource: hasForecastVC ? 'weather_forecast' : 'seasonal_guidance' });
-    addItem({ id: 'wx-vcold-2', canonicalId: 'winter_gloves_cap', item: 'Woolen Beanie & Insulated Gloves', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: hasForecastVC ? daysRef : [], recommendationSource: hasForecastVC ? 'weather_forecast' : 'seasonal_guidance' });
+    const wx = formatWeatherReason(
+      daysRef,
+      `Very cold / snow conditions forecast (${dText}).`,
+      `Very cold / snow conditions expected (${dText}), based on available forecasts and seasonal estimates.`,
+      'Very cold or snowy seasonal conditions typically expected.'
+    );
+    addItem({ id: 'wx-vcold-1', canonicalId: 'thermals', item: 'Thermal Base Layers (Top & Bottom)', category: 'Clothing', quantity: 2, quantityScope: 'per_person', priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
+    addItem({ id: 'wx-vcold-2', canonicalId: 'winter_gloves_cap', item: 'Woolen Beanie & Insulated Gloves', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
   }
 
   if (profile.hotDays.length > 0) {
     const dText = formatDayList(profile.hotDays);
-    const hasForecastHot = profile.hotDays.some((d) => profile.forecastDays.includes(d));
-    const reason = !hasForecastHot
-      ? 'Sun protection and breathable clothing recommended based on typical seasonal conditions.'
-      : `High temperature forecast up to ${profile.highestMaxTemp}°C (${dText}).`;
-    addItem({ id: 'wx-hot-1', canonicalId: 'sunscreen', item: 'SPF 50+ Sunscreen & Lip Balm', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason, recommendedForDays: hasForecastHot ? profile.hotDays : [], recommendationSource: hasForecastHot ? 'weather_forecast' : 'seasonal_guidance' });
-    addItem({ id: 'wx-hot-2', canonicalId: 'sunglasses', item: 'UV Protection Sunglasses', category: 'Accessories', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason, recommendedForDays: hasForecastHot ? profile.hotDays : [], recommendationSource: hasForecastHot ? 'weather_forecast' : 'seasonal_guidance' });
-    addItem({ id: 'wx-hot-3', canonicalId: 'water_bottle', item: 'Reusable Water Bottle (1L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason, recommendedForDays: hasForecastHot ? profile.hotDays : [], recommendationSource: hasForecastHot ? 'weather_forecast' : 'seasonal_guidance' });
+    const wx = formatWeatherReason(
+      profile.hotDays,
+      `High temperature forecast up to ${profile.highestMaxTemp}°C (${dText}).`,
+      `Warm weather expected on ${dText} (up to ${profile.highestMaxTemp}°C), based on available forecasts and seasonal estimates.`,
+      'Sun protection and breathable clothing recommended based on typical seasonal conditions.'
+    );
+    addItem({ id: 'wx-hot-1', canonicalId: 'sunscreen', item: 'SPF 50+ Sunscreen & Lip Balm', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
+    addItem({ id: 'wx-hot-2', canonicalId: 'sunglasses', item: 'UV Protection Sunglasses', category: 'Accessories', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
+    addItem({ id: 'wx-hot-3', canonicalId: 'water_bottle', item: 'Reusable Water Bottle (1L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
   }
 
   if (profile.windyDays.length > 0) {
-    addItem({ id: 'wx-wind-1', canonicalId: 'windbreaker', item: 'Lightweight Windbreaker', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: `Strong wind conditions forecast on ${formatDayList(profile.windyDays)}.`, recommendedForDays: profile.windyDays, recommendationSource: wxSource });
+    const dText = formatDayList(profile.windyDays);
+    const wx = formatWeatherReason(
+      profile.windyDays,
+      `Strong wind conditions forecast on ${dText}.`,
+      `Breezy conditions expected on ${dText}, based on available forecasts and seasonal estimates.`,
+      'Lightweight wind protection recommended based on typical seasonal conditions.'
+    );
+    addItem({ id: 'wx-wind-1', canonicalId: 'windbreaker', item: 'Lightweight Windbreaker', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: wx.reason, recommendedForDays: wx.daysRef, recommendationSource: wx.source });
   }
 
-  // 3. Activity-Aware Rules (based on actual planned itinerary/interests, not destination alone)
+  // 3. Activity-Aware Rules (driven strictly by actual final itinerary activities, never stale interests or removed titles)
   if (/beach|swim|coast|shore|kayak|snorkel/i.test(activityText)) {
     addItem({ id: 'act-beach-1', canonicalId: 'swimwear', item: 'Quick-Dry Swimwear & Flip-Flops', category: 'Clothing', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned beach or water activities.', recommendationSource: 'planned_activity' });
     addItem({ id: 'act-beach-2', canonicalId: 'sunscreen', item: 'SPF 50+ Sunscreen & Lip Balm', category: 'Toiletries', quantity: 1, quantityScope: scope, priority: 'essential', reason: 'Recommended for planned beach activities.', recommendationSource: 'planned_activity' });
     addItem({ id: 'act-beach-3', canonicalId: 'sunglasses', item: 'UV Protection Sunglasses', category: 'Accessories', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned beach activities.', recommendationSource: 'planned_activity' });
   }
 
-  if (/trek|hike|trail|waterfall|camp/i.test(activityText) || interestList.some((i) => /trek|hiking|adventure/i.test(i))) {
+  if (/trek|hike|trail|mountain\s*climb|rock\s*climb/i.test(activityText)) {
     addItem({ id: 'act-trek-1', canonicalId: 'trekking_shoes', item: 'High-Traction Trekking Shoes', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'Recommended for planned trekking/hiking activities.', recommendationSource: 'planned_activity' });
     addItem({ id: 'act-trek-2', canonicalId: 'daypack', item: 'Daypack Backpack (20–30L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'recommended', reason: 'Recommended for planned outdoor trails.', recommendationSource: 'planned_activity' });
     addItem({ id: 'act-trek-3', canonicalId: 'water_bottle', item: 'Reusable Water Bottle (1L)', category: 'Gear', quantity: 1, quantityScope: 'per_person', priority: 'essential', reason: 'Recommended for planned trekking activities.', recommendationSource: 'planned_activity' });

@@ -192,4 +192,92 @@ const estimateTransport = async (req, res) => {
   });
 };
 
-module.exports = { searchFlights, estimateTransport };
+const searchHotels = async (req, res) => {
+  const {
+    destination,
+    checkInDate,
+    checkOutDate,
+    adults = 1,
+    children = 0,
+    rooms = 1,
+    currency = 'INR'
+  } = req.body || {};
+
+  const normalizedCurrency = String(currency || 'INR').toUpperCase();
+  const parsedAdults = parseInt(adults, 10);
+  const parsedChildren = parseInt(children, 10);
+  const parsedRooms = parseInt(rooms, 10);
+
+  if (
+    typeof destination !== 'string' ||
+    !destination.trim() ||
+    !isValidDate(checkInDate) ||
+    !isValidDate(checkOutDate) ||
+    checkOutDate <= checkInDate ||
+    !isCountInRange(parsedAdults, 1, 9) ||
+    !isCountInRange(parsedChildren, 0, 8) ||
+    !isCountInRange(parsedRooms, 1, 8) ||
+    !['INR', 'USD'].includes(normalizedCurrency)
+  ) {
+    return res.status(400).json({
+      message: 'Please provide valid hotel search details (destination, valid check-in/check-out dates with check-out after check-in, adults 1-9, children 0-8, rooms 1-8, and INR/USD currency).'
+    });
+  }
+
+  const cleanDest = destination.trim();
+  const externalSearchUrl = `https://www.google.com/travel/hotels?q=${encodeURIComponent(cleanDest)}&checkin=${encodeURIComponent(checkInDate)}&checkout=${encodeURIComponent(checkOutDate)}&adults=${parsedAdults}&curr=${normalizedCurrency}`;
+
+  const parameters = {
+    engine: 'google_hotels',
+    q: cleanDest,
+    check_in_date: checkInDate,
+    check_out_date: checkOutDate,
+    adults: String(parsedAdults),
+    children: String(parsedChildren),
+    currency: normalizedCurrency,
+    hl: 'en',
+    gl: countryByCurrency[normalizedCurrency]
+  };
+
+  try {
+    const results = await searchSerpApi(parameters);
+    const properties = Array.isArray(results?.properties) ? results.properties : [];
+    return res.status(200).json({
+      providerAvailable: true,
+      fallbackOnly: false,
+      provider: 'SerpApi Google Hotels',
+      externalSearchUrl,
+      roomsRequested: parsedRooms,
+      properties,
+      ...results
+    });
+  } catch (error) {
+    if (error.code === 'SERPAPI_NOT_CONFIGURED') {
+      return res.status(200).json({
+        providerAvailable: false,
+        fallbackOnly: true,
+        provider: null,
+        externalSearchUrl,
+        message: 'Live hotel search is not configured (SERPAPI_API_KEY missing). Use the external discovery links instead.',
+        properties: []
+      });
+    }
+
+    if (error.code === 'SERPAPI_TIMEOUT') {
+      return res.status(504).json({
+        providerAvailable: false,
+        externalSearchUrl,
+        message: 'Hotel search timed out. Please try again or use the external Google Hotels link.'
+      });
+    }
+
+    console.error('Hotel search failed:', error.message);
+    return res.status(502).json({
+      providerAvailable: false,
+      externalSearchUrl,
+      message: 'Unable to load live hotel results right now. Use the external Google Hotels link or try again.'
+    });
+  }
+};
+
+module.exports = { searchFlights, searchHotels, estimateTransport };

@@ -6,6 +6,7 @@ import ItineraryMap from '../components/ItineraryMap';
 import WeatherWidget from '../components/WeatherWidget';
 import PackingChecklist from '../components/PackingChecklist';
 import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
+import AccommodationRecommendations from '../components/AccommodationRecommendations';
 import PrintableItinerary from '../components/PrintableItinerary';
 import {
   formatCostRange,
@@ -365,6 +366,22 @@ const MyTrips = () => {
                 </div>
               )}
             </div>
+
+            <AccommodationRecommendations
+              recommendations={selectedTrip.accommodationRecommendations || null}
+              destination={selectedTrip.destination}
+              country={selectedTrip.country || 'India'}
+              planType={selectedTrip.planType || 'strict'}
+              preferredTier={selectedTrip.budget || 'moderate'}
+              estimatedCost={selectedTrip.estimatedCost}
+              travelerCount={selectedTrip.travelerCount || 1}
+              duration={selectedTrip.duration || 3}
+              currency={getCurrencyCode(selectedTrip.estimatedCost)}
+              dateMode={selectedTrip.dateMode || null}
+              startDate={selectedTrip.startDate || null}
+              endDate={selectedTrip.endDate || null}
+              token={token}
+            />
 
             {/* Information Sources & Citations if present */}
             {Array.isArray(selectedTrip.sources) && selectedTrip.sources.length > 0 && (

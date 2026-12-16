@@ -10,6 +10,7 @@ import EditActivityModal from '../components/EditActivityModal';
 import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
 import PrintableItinerary from '../components/PrintableItinerary';
 import TransportOptionsPanel from '../components/TransportOptionsPanel';
+import AccommodationRecommendations from '../components/AccommodationRecommendations';
 import {
   formatCurrency,
   formatCostRange,
@@ -533,7 +534,8 @@ const TripPlanner = () => {
           const updatedActive = {
             ...currentPlan,
             itinerary: saved.itinerary || currentPlan.itinerary,
-            estimatedCost: saved.estimatedCost || currentPlan.estimatedCost
+            estimatedCost: saved.estimatedCost || currentPlan.estimatedCost,
+            accommodationRecommendations: saved.accommodationRecommendations || currentPlan.accommodationRecommendations
           };
           return selectedPlanType === 'enhanced'
             ? { ...prev, enhancedPlan: updatedActive }
@@ -600,13 +602,22 @@ const TripPlanner = () => {
           planType: targetPlanType,
           source: dualPlanData.source ?? (source.trim() || null),
           destination: targetPlan.destination || dualPlanData.destination || destination.trim(),
+          country: dualPlanData.country || targetPlan.country || 'India',
+          travelers: targetPlan.travelers || dualPlanData.travelers || travelers,
+          dateMode: dualPlanData.dateMode || dateMode,
+          startDate: dualPlanData.startDate || (dateMode === 'exact' ? startDate : null),
+          endDate: dualPlanData.endDate || (dateMode === 'exact' ? endDate : null),
           transportPreference: dualPlanData.transportPreference || transportPreference,
           journeyType: dualPlanData.journeyType || journeyType,
           includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget,
           selfArrangedJourneyCost: dualPlanData.selfArrangedJourneyCost ?? null,
           confirmPrepaidZeroJourney: dualPlanData.confirmPrepaidZeroJourney ?? false,
           existingEffectiveChoices: targetPlan.estimatedCost?.effectiveChoices || null,
-          existingComponents: targetPlan.estimatedCost?.components || null
+          existingComponents: targetPlan.estimatedCost?.components || null,
+          summary: targetPlan.summary || '',
+          weatherSnapshot: dualPlanData.weatherSnapshot || null,
+          existingChecklist: dualPlanData.packingChecklist || null,
+          interests: targetPlan.interests || dualPlanData.interests || []
         },
         token,
         { signal: controller.signal }
@@ -618,14 +629,30 @@ const TripPlanner = () => {
       if (!newEstimatedCost) {
         throw new Error('Invalid recalculation response from server');
       }
+      const newAccommodationRecs = response?.data?.accommodationRecommendations || null;
+      const newItinerary = Array.isArray(response?.data?.itinerary) ? response.data.itinerary : null;
+      const newSummary = response?.data?.summary || null;
+      const newPackingChecklist = Array.isArray(response?.data?.packingChecklist) ? response.data.packingChecklist : null;
 
       setDualPlanData((prev) => {
         if (!prev) return prev;
         const updatedStrict = targetPlanType === 'strict'
-          ? { ...prev.strictPlan, estimatedCost: newEstimatedCost }
+          ? {
+              ...prev.strictPlan,
+              ...(newItinerary ? { itinerary: newItinerary } : {}),
+              ...(newSummary ? { summary: newSummary } : {}),
+              estimatedCost: newEstimatedCost,
+              ...(newAccommodationRecs ? { accommodationRecommendations: newAccommodationRecs } : {})
+            }
           : prev.strictPlan;
         const updatedEnhanced = targetPlanType === 'enhanced'
-          ? { ...prev.enhancedPlan, estimatedCost: newEstimatedCost }
+          ? {
+              ...prev.enhancedPlan,
+              ...(newItinerary ? { itinerary: newItinerary } : {}),
+              ...(newSummary ? { summary: newSummary } : {}),
+              estimatedCost: newEstimatedCost,
+              ...(newAccommodationRecs ? { accommodationRecommendations: newAccommodationRecs } : {})
+            }
           : prev.enhancedPlan;
 
         const nextUpgradeDetails = computeUpgradeDetails(
@@ -641,7 +668,8 @@ const TripPlanner = () => {
           strictPlan: updatedStrict,
           enhancedPlan: updatedEnhanced,
           upgradeDetails: nextUpgradeDetails,
-          ...(targetPlanType === 'strict' ? { estimatedCost: newEstimatedCost } : {})
+          ...(newPackingChecklist ? { packingChecklist: newPackingChecklist } : {}),
+          ...(targetPlanType === 'strict' ? { estimatedCost: newEstimatedCost, ...(newItinerary ? { itinerary: newItinerary } : {}), ...(newSummary ? { summary: newSummary } : {}) } : {})
         };
       });
       setIsBudgetStaleByPlan((prev) => ({ ...prev, [targetPlanType]: false }));
@@ -699,7 +727,7 @@ const TripPlanner = () => {
       : undefined;
 
     if (isNew) {
-      const newActivity = { ...formData, ...(approxCoords ? { coordinates: approxCoords } : {}) };
+      const newActivity = { ...formData, userEdited: true, ...(approxCoords ? { coordinates: approxCoords } : {}) };
       updatedItinerary[dayIdx].activities = updatedItinerary[dayIdx].activities || [];
       updatedItinerary[dayIdx].activities.push(newActivity);
     } else {
@@ -708,6 +736,7 @@ const TripPlanner = () => {
       const nextCoords = locationChanged ? approxCoords : prevAct.coordinates;
       updatedItinerary[dayIdx].activities[actIdx] = {
         ...formData,
+        userEdited: true,
         ...(nextCoords ? { coordinates: nextCoords } : {})
       };
     }
@@ -1987,6 +2016,11 @@ const TripPlanner = () => {
                     maxBudget: dualPlanData.maxBudget ?? null,
                     source: dualPlanData.source ?? (source.trim() || null),
                     destination: currentPlan.destination || dualPlanData.destination || destination.trim(),
+                    country: dualPlanData.country || currentPlan.country || 'India',
+                    travelers: dualPlanData.travelers || travelers,
+                    dateMode: dualPlanData.dateMode || dateMode,
+                    startDate: dualPlanData.startDate || (dateMode === 'exact' ? startDate : null),
+                    endDate: dualPlanData.endDate || (dateMode === 'exact' ? endDate : null),
                     transportPreference: newMode,
                     journeyType: dualPlanData.journeyType || journeyType,
                     includeIntercityInBudget: true,
@@ -2030,10 +2064,22 @@ const TripPlanner = () => {
                     setDualPlanData((prev) => {
                       if (!prev) return prev;
                       const nextStrict = prev.strictPlan
-                        ? { ...prev.strictPlan, transportPreference: newMode, estimatedCost: strictRes?.data?.estimatedCost || prev.strictPlan.estimatedCost }
+                        ? {
+                            ...prev.strictPlan,
+                            transportPreference: newMode,
+                            estimatedCost: strictRes?.data?.estimatedCost || prev.strictPlan.estimatedCost,
+                            accommodationRecommendations:
+                              strictRes?.data?.accommodationRecommendations || prev.strictPlan.accommodationRecommendations
+                          }
                         : prev.strictPlan;
                       const nextEnhanced = prev.enhancedPlan
-                        ? { ...prev.enhancedPlan, transportPreference: newMode, estimatedCost: enhancedRes?.data?.estimatedCost || prev.enhancedPlan.estimatedCost }
+                        ? {
+                            ...prev.enhancedPlan,
+                            transportPreference: newMode,
+                            estimatedCost: enhancedRes?.data?.estimatedCost || prev.enhancedPlan.estimatedCost,
+                            accommodationRecommendations:
+                              enhancedRes?.data?.accommodationRecommendations || prev.enhancedPlan.accommodationRecommendations
+                          }
                         : prev.enhancedPlan;
                       return {
                         ...prev,
@@ -2061,6 +2107,22 @@ const TripPlanner = () => {
                     }
                   }
                 }}
+                token={token}
+              />
+
+              <AccommodationRecommendations
+                recommendations={currentPlan.accommodationRecommendations || null}
+                destination={currentPlan.destination || dualPlanData.destination}
+                country={dualPlanData.country || currentPlan.country || 'India'}
+                planType={activePlanType}
+                preferredTier={currentPlan.budget || budget}
+                estimatedCost={currentPlan.estimatedCost}
+                travelerCount={dualPlanData.travelerCount || travelerCount}
+                duration={currentPlan.duration || dualPlanData.duration || duration}
+                currency={getCurrencyCode(currentPlan.estimatedCost, currency)}
+                dateMode={dualPlanData.dateMode || dateMode}
+                startDate={dualPlanData.startDate || (dateMode === 'exact' ? startDate : null)}
+                endDate={dualPlanData.endDate || (dateMode === 'exact' ? endDate : null)}
                 token={token}
               />
             </div>

@@ -346,6 +346,10 @@ const TripSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: null
   },
+  accommodationRecommendations: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   packingChecklist: [PackingItemSchema],
   itineraryVersion: {
     type: Number,

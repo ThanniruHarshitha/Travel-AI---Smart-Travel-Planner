@@ -4,6 +4,9 @@ const { generateTripPlan, refineTripPlan } = require('../services/aiService');
 const { getDestinationWeather } = require('../services/weatherService');
 const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget, buildAllocationFromEffectiveChoices, resolveJourneyBudgetContextAsync } = require('../services/budgetService');
 const { estimateIntercityTransportAsync } = require('../services/intercityTransportService');
+const { buildAccommodationRecommendations } = require('../services/accommodationService');
+const { finalizeItinerary } = require('../services/itineraryFinalizer');
+const { generatePackingChecklist } = require('../services/packingService');
 
 function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip = true }) {
   const mode =
@@ -365,22 +368,64 @@ const saveTrip = async (req, res) => {
         })
       : null;
 
+    const resolvedCountry = country ? String(country).trim() : 'India';
+    const finalizedSave = finalizeItinerary({
+      itinerary,
+      summary: summary || '',
+      destination: String(destination).trim(),
+      duration: parsedDuration,
+      travelers: travelers || 'solo',
+      travelerCount: parsedTravelerCount,
+      preferredTier: effectiveTier,
+      weatherSnapshot: weatherSnapshot || null
+    });
+
     const validatedEstimatedCost = calculateBudgetOnly({
-      plan: { itinerary },
+      plan: { itinerary: finalizedSave.itinerary, destination: String(destination).trim() },
       tier: effectiveTier,
       maxBudget: effectiveMaxForCalc,
       travelerCount: parsedTravelerCount,
       duration: parsedDuration,
       currency: effectiveCurrency,
       allocation,
-      journeyContext: saveJourneyResolution.journeyContext
+      journeyContext: saveJourneyResolution.journeyContext,
+      destination: String(destination).trim()
+    });
+
+    const accommodationRecommendations = buildAccommodationRecommendations({
+      destination: String(destination).trim(),
+      country: resolvedCountry,
+      planType: effectivePlanType || 'strict',
+      preferredTier: effectiveTier,
+      estimatedCost: validatedEstimatedCost,
+      travelerCount: parsedTravelerCount,
+      travelers: travelers || 'solo',
+      duration: parsedDuration,
+      currency: effectiveCurrency,
+      dateMode: req.body.dateMode || null,
+      startDate: req.body.startDate !== undefined ? req.body.startDate : null,
+      endDate: req.body.endDate !== undefined ? req.body.endDate : null,
+      itinerary: finalizedSave.itinerary,
+      aiAccommodationAreas: req.body.accommodationRecommendations?.suggestedAreas || null
+    });
+
+    const syncedPackingChecklist = generatePackingChecklist({
+      destination: String(destination).trim(),
+      country: resolvedCountry,
+      duration: parsedDuration,
+      travelers: travelers || 'solo',
+      travelerCount: parsedTravelerCount,
+      interests: Array.isArray(interests) ? interests : [],
+      weather: weatherSnapshot || null,
+      itinerary: finalizedSave.itinerary,
+      existingChecklist: Array.isArray(packingChecklist) ? packingChecklist : null
     });
 
     const trip = await Trip.create({
       user: req.user._id,
       source: journeyCheck.source,
       destination: String(destination).trim(),
-      country: country ? String(country).trim() : 'India',
+      country: resolvedCountry,
       transportPreference: saveJourneyResolution.selectedTransportMode || journeyCheck.transportPreference,
       journeyType: journeyCheck.journeyType,
       includeIntercityInBudget: journeyCheck.includeIntercityInBudget,
@@ -396,10 +441,10 @@ const saveTrip = async (req, res) => {
       travelers: travelers || 'solo',
       travelerCount: parsedTravelerCount,
       interests: Array.isArray(interests) ? interests : [],
-      summary: summary || '',
+      summary: finalizedSave.summary,
       estimatedCost: validatedEstimatedCost,
       upgradeDetails: upgradeDetails || undefined,
-      itinerary: itinerary || [],
+      itinerary: finalizedSave.itinerary,
       startDate: req.body.startDate !== undefined ? req.body.startDate : null,
       endDate: req.body.endDate !== undefined ? req.body.endDate : null,
       dateMode: req.body.dateMode || null,
@@ -408,7 +453,8 @@ const saveTrip = async (req, res) => {
       groundingUsed: !!groundingUsed,
       sources: Array.isArray(sources) ? sources : [],
       weatherSnapshot: weatherSnapshot !== undefined ? weatherSnapshot : null,
-      packingChecklist: Array.isArray(packingChecklist) ? packingChecklist : [],
+      accommodationRecommendations,
+      packingChecklist: syncedPackingChecklist,
       coordinates: coordinates !== undefined ? coordinates : null,
       itineraryVersion: 1,
       lastUpdatedAt: new Date()
@@ -598,16 +644,57 @@ const updateTrip = async (req, res) => {
           })
         : null;
 
+      const finalizedUpdate = finalizeItinerary({
+        itinerary: trip.itinerary,
+        summary: trip.summary || '',
+        destination: trip.destination,
+        duration: trip.duration || 3,
+        travelers: trip.travelers || 'solo',
+        travelerCount: trip.travelerCount || 1,
+        preferredTier: trip.budget || 'moderate',
+        weatherSnapshot: trip.weatherSnapshot || null
+      });
+      trip.itinerary = finalizedUpdate.itinerary;
+      trip.summary = finalizedUpdate.summary;
+
       trip.transportEstimate = updateJourneyResolution.transportEstimate;
       trip.estimatedCost = calculateBudgetOnly({
-        plan: { itinerary: trip.itinerary },
+        plan: { itinerary: trip.itinerary, destination: trip.destination },
         tier: trip.budget || 'moderate',
         maxBudget: effectiveMaxForCalc,
         travelerCount: trip.travelerCount || 1,
         duration: trip.duration || 3,
         currency: effectiveCurrency,
         allocation,
-        journeyContext: updateJourneyResolution.journeyContext
+        journeyContext: updateJourneyResolution.journeyContext,
+        destination: trip.destination
+      });
+      trip.accommodationRecommendations = buildAccommodationRecommendations({
+        destination: trip.destination,
+        country: trip.country || 'India',
+        planType: trip.planType || 'strict',
+        preferredTier: trip.budget || 'moderate',
+        estimatedCost: trip.estimatedCost,
+        travelerCount: trip.travelerCount || 1,
+        travelers: trip.travelers || 'solo',
+        duration: trip.duration || 3,
+        currency: effectiveCurrency,
+        dateMode: trip.dateMode || null,
+        startDate: trip.startDate || null,
+        endDate: trip.endDate || null,
+        itinerary: trip.itinerary,
+        aiAccommodationAreas: trip.accommodationRecommendations?.suggestedAreas || null
+      });
+      trip.packingChecklist = generatePackingChecklist({
+        destination: trip.destination,
+        country: trip.country || 'India',
+        duration: trip.duration || 3,
+        travelers: trip.travelers || 'solo',
+        travelerCount: trip.travelerCount || 1,
+        interests: trip.interests || [],
+        weather: trip.weatherSnapshot || null,
+        itinerary: trip.itinerary,
+        existingChecklist: trip.packingChecklist || null
       });
     }
 
@@ -674,9 +761,28 @@ const getTripById = async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to view this trip' });
     }
 
+    const tripData = trip.toObject();
+    if (!tripData.accommodationRecommendations && tripData.estimatedCost) {
+      tripData.accommodationRecommendations = buildAccommodationRecommendations({
+        destination: tripData.destination,
+        country: tripData.country || 'India',
+        planType: tripData.planType || 'strict',
+        preferredTier: tripData.budget || 'moderate',
+        estimatedCost: tripData.estimatedCost,
+        travelerCount: tripData.travelerCount || 1,
+        travelers: tripData.travelers || 'solo',
+        duration: tripData.duration || 3,
+        currency: tripData.estimatedCost?.currency || 'INR',
+        dateMode: tripData.dateMode || null,
+        startDate: tripData.startDate || null,
+        endDate: tripData.endDate || null,
+        itinerary: tripData.itinerary
+      });
+    }
+
     res.status(200).json({
       success: true,
-      data: trip
+      data: tripData
     });
   } catch (error) {
     console.error('Error fetching trip details:', error);
@@ -770,7 +876,11 @@ const recalculateBudget = async (req, res) => {
       selfArrangedJourneyCost,
       confirmPrepaidZeroJourney,
       existingEffectiveChoices,
-      existingComponents
+      existingComponents,
+      dateMode,
+      startDate,
+      endDate,
+      travelers
     } = req.body;
 
     if (!Array.isArray(itinerary) || itinerary.length === 0) {
@@ -848,21 +958,65 @@ const recalculateBudget = async (req, res) => {
         })
       : null);
 
+    const finalizedRecalc = finalizeItinerary({
+      itinerary,
+      summary: req.body.summary || '',
+      destination: destination ? String(destination).trim() : '',
+      duration: parsedDuration,
+      travelers: travelers || 'solo',
+      travelerCount: parsedTravelerCount,
+      preferredTier: rawTier,
+      weatherSnapshot: req.body.weatherSnapshot || null
+    });
+
     const recalculatedCost = calculateBudgetOnly({
-      plan: { itinerary },
+      plan: { itinerary: finalizedRecalc.itinerary, destination: destination ? String(destination).trim() : '' },
       tier: rawTier,
       maxBudget: effectiveMaxForCalc,
       travelerCount: parsedTravelerCount,
       duration: parsedDuration,
       currency: rawCurrency,
       allocation,
-      journeyContext: recalcJourneyResolution.journeyContext
+      journeyContext: recalcJourneyResolution.journeyContext,
+      destination: destination ? String(destination).trim() : ''
+    });
+
+    const accommodationRecommendations = buildAccommodationRecommendations({
+      destination: destination ? String(destination).trim() : '',
+      country: req.body.country || 'India',
+      planType: effectivePlanType || 'strict',
+      preferredTier: rawTier,
+      estimatedCost: recalculatedCost,
+      travelerCount: parsedTravelerCount,
+      travelers: travelers || 'solo',
+      duration: parsedDuration,
+      currency: rawCurrency,
+      dateMode: dateMode || null,
+      startDate: startDate || null,
+      endDate: endDate || null,
+      itinerary: finalizedRecalc.itinerary
+    });
+
+    const packingChecklist = generatePackingChecklist({
+      destination: destination ? String(destination).trim() : '',
+      country: req.body.country || 'India',
+      duration: parsedDuration,
+      travelers: travelers || 'solo',
+      travelerCount: parsedTravelerCount,
+      interests: Array.isArray(req.body.interests) ? req.body.interests : [],
+      weather: req.body.weatherSnapshot || null,
+      itinerary: finalizedRecalc.itinerary,
+      existingChecklist: Array.isArray(req.body.existingChecklist) ? req.body.existingChecklist : null
     });
 
     res.status(200).json({
       success: true,
       data: {
+        itinerary: finalizedRecalc.itinerary,
+        summary: finalizedRecalc.summary,
         estimatedCost: recalculatedCost,
+        accommodationRecommendations,
+        packingChecklist,
         planType: effectivePlanType,
         budget: rawTier,
         currency: rawCurrency,

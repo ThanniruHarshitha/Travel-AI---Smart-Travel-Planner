@@ -172,7 +172,7 @@ const BudgetSummaryPanel = ({
             Effective Service Choices {estimatedCost.preferredTier ? `(Preferred: ${estimatedCost.preferredTier})` : ''}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Local Transportation: <strong>{estimatedCost.effectiveChoices.transport}</strong>
+            Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Local Transportation: <strong>{estimatedCost.effectiveChoices.transportDisplay || estimatedCost.localTransportDescription || estimatedCost.effectiveChoices.transport}</strong>
           </div>
           {Array.isArray(estimatedCost.compromises) && estimatedCost.compromises.length > 0 && (
             <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem', color: 'var(--color-warning)' }}>

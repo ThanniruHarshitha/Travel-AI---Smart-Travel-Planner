@@ -266,3 +266,25 @@ export const searchFlightsAPI = async (payload, token) => {
   }
   return data;
 };
+
+/**
+ * Optional live hotel discovery via SerpApi (with external Google Hotels fallback)
+ */
+export const searchHotelsAPI = async (payload, token) => {
+  const response = await fetch(`${API_BASE}/search/hotels`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const err = new Error(data.message || 'Failed to search hotels');
+    err.externalSearchUrl = data.externalSearchUrl || null;
+    throw err;
+  }
+  return data;
+};

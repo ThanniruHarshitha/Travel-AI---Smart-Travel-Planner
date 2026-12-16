@@ -28,7 +28,16 @@ const PrintableItinerary = ({
     planType
   });
   const count = plan.travelerCount || 1;
-  const travelerLabel = `${count} ${count === 1 ? 'Traveler' : 'Travelers'} (${plan.travelers || 'solo'})`;
+  const rel = String(plan.travelers || 'solo').toLowerCase();
+  const travelerLabel = count === 1 || rel === 'solo'
+    ? '1 solo traveler'
+    : rel === 'friends'
+    ? `${count} friends`
+    : rel === 'couple' && count === 2
+    ? '2 travelers (couple)'
+    : rel === 'family'
+    ? `${count} family travelers`
+    : `${count} travelers (${rel})`;
   const planLabel = planType === 'enhanced'
     ? (plan.budget === 'luxury' ? 'Luxury Alternative' : 'Enhanced Travel Plan')
     : 'Primary Travel Plan';
@@ -208,6 +217,45 @@ const PrintableItinerary = ({
         </div>
       )}
 
+      {/* Budget-Aware Accommodation Guidance */}
+      {plan.accommodationRecommendations && (
+        <div className="print-section">
+          <h2 className="print-section-title">Accommodation Guidance (Advisory)</h2>
+          <p className="print-text">
+            <strong>Category:</strong> {plan.accommodationRecommendations.accommodationType} ({plan.accommodationRecommendations.effectiveStayLabel}) •{' '}
+            <strong>Allocation:</strong> {plan.accommodationRecommendations.roomCount}{' '}
+            {plan.accommodationRecommendations.roomCount === 1 ? 'room' : 'rooms'},{' '}
+            {plan.accommodationRecommendations.nightCount}{' '}
+            {plan.accommodationRecommendations.nightCount === 1 ? 'night' : 'nights'} •{' '}
+            <strong>Target / Room / Night:</strong>{' '}
+            {isValidFiniteNumber(plan.accommodationRecommendations.budgetPerRoomPerNight)
+              ? formatCurrency(plan.accommodationRecommendations.budgetPerRoomPerNight, curr)
+              : 'Unavailable'}{' '}
+            (Total Stay: {isValidFiniteNumber(plan.accommodationRecommendations.totalAccommodationBudget)
+              ? formatCurrency(plan.accommodationRecommendations.totalAccommodationBudget, curr)
+              : 'Unavailable'}, included in budget breakdown)
+          </p>
+          {Array.isArray(plan.accommodationRecommendations.suggestedAreas) &&
+            plan.accommodationRecommendations.suggestedAreas.length > 0 && (
+              <ul style={{ margin: '0.3rem 0 0.4rem 1.2rem', padding: 0, fontSize: '0.82rem' }}>
+                {plan.accommodationRecommendations.suggestedAreas.slice(0, 3).map((area, idx) => (
+                  <li key={idx} style={{ marginBottom: '0.2rem' }}>
+                    <strong>{area.areaName}:</strong> {area.suitability || area.suitabilityReason}
+                    {Array.isArray(area.advantages) && area.advantages.length > 0
+                      ? ` (${area.advantages.join(', ')})`
+                      : area.transitNote
+                      ? ` (${area.transitNote})`
+                      : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          <p className="print-text" style={{ fontSize: '0.75rem', color: '#475569' }}>
+            Advisory guidance only. Verify live room rates, taxes, and availability before booking.
+          </p>
+        </div>
+      )}
+
       {/* Day-wise Itinerary */}
       <div className="print-section">
         <h2 className="print-section-title">Day-Wise Itinerary</h2>
@@ -216,17 +264,23 @@ const PrintableItinerary = ({
           return (
             <div key={dayPlan.day} className="print-day-block">
               <h3 className="print-day-title">Day {dayPlan.day}: {cleanTitle}</h3>
-              {Array.isArray(dayPlan.activities) && dayPlan.activities.map((act, idx) => (
+              {Array.isArray(dayPlan.activities) && dayPlan.activities.map((act, idx) => {
+                const cleanActTitle = String(act.title || '')
+                  .replace(/^\[(?:Morning|Afternoon|Evening)\]\s*/i, '')
+                  .replace(/^(?:Morning|Afternoon|Evening)\s*:\s*/i, '')
+                  .trim();
+                return (
                 <div key={idx} className="print-activity-card">
                   <div className="print-act-top">
-                    <span><strong>[{act.time}] {act.title}</strong></span>
+                    <span><strong>[{act.time}] {cleanActTitle}</strong></span>
                     <span className="print-act-cost">{formatActivityCostLabel(act, curr)}</span>
                   </div>
                   {act.location && <div className="print-act-loc">Location: {act.location}</div>}
                   <div className="print-act-desc">{act.description}</div>
                   {act.tips && <div className="print-act-tip">Tip: {act.tips}</div>}
                 </div>
-              ))}
+                );
+              })}
             </div>
           );
         })}

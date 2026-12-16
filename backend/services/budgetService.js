@@ -880,6 +880,38 @@ function allocateSelectiveEnhancedBudget({
  */
 const { estimateIntercityTransport, estimateIntercityTransportAsync } = require('./intercityTransportService');
 
+function getDestinationLocalTransportDescription(destination = '', transportTier = 'moderate') {
+  const tier = ['floor', 'budget', 'moderate', 'luxury'].includes(transportTier) ? transportTier : 'moderate';
+  if (tier === 'luxury') return 'Private AC chauffeur vehicle';
+
+  const dest = String(destination || '').trim().toLowerCase();
+  const hasMetro = /\b(hyderabad|delhi|new delhi|mumbai|bangalore|bengaluru|chennai|kolkata|pune|jaipur|kochi|ahmedabad|lucknow|nagpur|paris|london|tokyo|singapore|new york|dubai|bangkok)\b/i.test(dest);
+
+  if (/\bgoa\b/i.test(dest)) {
+    return tier === 'moderate'
+      ? 'App cabs, scooter rentals and local buses'
+      : 'Local buses, shared transport and economical rentals';
+  }
+  if (/\b(manali|shimla|ladakh|leh|munnar|ooty|coorg|darjeeling|srisailam|tirupati)\b/i.test(dest)) {
+    return tier === 'moderate'
+      ? 'Local taxis, private cabs and hill buses'
+      : 'Local buses and shared taxis';
+  }
+  if (hasMetro) {
+    if (/\b(paris|london|tokyo|singapore|new york)\b/i.test(dest)) {
+      return tier === 'moderate'
+        ? 'Metro, public transit and rideshare cabs'
+        : 'Metro, buses and public transit';
+    }
+    return tier === 'moderate'
+      ? 'App cabs, metro and auto-rickshaws'
+      : 'Metro, buses and shared autos';
+  }
+  return tier === 'moderate'
+    ? 'Local taxis, app cabs and rentals'
+    : 'Local public transit, buses and shared cabs';
+}
+
 function validateAndOptimizeBudget({
   plan,
   tier = 'moderate',
@@ -890,7 +922,8 @@ function validateAndOptimizeBudget({
   optimize = true,
   allocation = null,
   preferredTier = null,
-  journeyContext = null
+  journeyContext = null,
+  destination = ''
 }) {
   const safePlan = plan && typeof plan === 'object' ? plan : {};
   const currCode = currency === 'USD' ? 'USD' : 'INR';
@@ -1143,6 +1176,14 @@ function validateAndOptimizeBudget({
   const maxTotal = includeIntercity ? completeEstimatedTotal : destinationTotal;
   const perPerson = Math.round(maxTotal / count);
 
+  const resolvedEffectiveChoices = allocation?.effectiveChoices || {
+    stay: stayLabel,
+    food: foodLabel,
+    transport: transportLabel
+  };
+  const resolvedTransportTier = SERVICE_LABEL_TO_TIER[String(resolvedEffectiveChoices.transport || '').toLowerCase()] || normalizedTier;
+  const localTransportDescription = getDestinationLocalTransportDescription(destination || safePlan.destination, resolvedTransportTier);
+
   return {
     currency: currCode,
     currencySymbol: currSym,
@@ -1170,11 +1211,11 @@ function validateAndOptimizeBudget({
     isOptimized,
     optimizationNotes,
     preferredTier: preferredTier || allocation?.preferredTier || normalizedTier,
-    effectiveChoices: allocation?.effectiveChoices || {
-      stay: stayLabel,
-      food: foodLabel,
-      transport: transportLabel
+    effectiveChoices: {
+      ...resolvedEffectiveChoices,
+      transportDisplay: localTransportDescription
     },
+    localTransportDescription,
     compromises: Array.isArray(allocation?.compromises) ? allocation.compromises : [],
     minimumFeasibleCost: allocation?.minimumFeasibleCost ?? null,
     components: {
@@ -1191,7 +1232,7 @@ function validateAndOptimizeBudget({
     breakdown: {
       stay: `${formatCost(effectiveStayRate, currCode)}/room/night (${stayLabel} • Total: ${formatCost(accommodationTotal, currCode)})`,
       food: `${formatCost(effectiveFoodRate, currCode)}/day/person (${foodLabel} • Total: ${formatCost(foodTotal, currCode)})`,
-      transport: `${formatCost(effectiveTransportRate, currCode)}/day for group (${transportLabel} • Total: ${formatCost(transportTotal, currCode)})`,
+      transport: `${formatCost(effectiveTransportRate, currCode)}/day for group (${localTransportDescription} • Total: ${formatCost(transportTotal, currCode)})`,
       activities: `Curated ${normalizedTier} highlights & entries (Total: ${formatCost(totalActivitiesCost, currCode)})`,
       misc: `${Math.round(rates.miscBufferRatio * 100)}% buffer (Total: ${formatCost(miscBuffer, currCode)})`
     }
@@ -1594,17 +1635,23 @@ function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR',
   const roomsNeeded = Math.ceil(count / 2);
 
   const floor = MIN_FLOOR_RATES[currCode];
-  const minStayFloor = Math.round(floor.stayPerRoomNight * roomsNeeded * nights);
-  const minFoodFloor = Math.round(floor.foodPerPersonDay * count * days);
-  const minTransportFloor = Math.round(floor.transportPerGroupDay * days);
+  const minStayForClaimedTier = stayTier === 'floor' || stayTier === 'budget'
+    ? Math.round(floor.stayPerRoomNight * roomsNeeded * nights)
+    : Math.round(sRates.stayPerRoomNight * roomsNeeded * nights);
+  const minFoodForClaimedTier = foodTier === 'floor' || foodTier === 'budget'
+    ? Math.round(floor.foodPerPersonDay * count * days)
+    : Math.round(fRates.foodPerPersonDay * count * days);
+  const minTransportForClaimedTier = transportTier === 'floor' || transportTier === 'budget'
+    ? Math.round(floor.transportPerGroupDay * days)
+    : Math.round(tRates.transportPerGroupDay * days);
 
   const hasExactComp = existingComponents &&
     Number.isFinite(Number(existingComponents.stay)) &&
     Number.isFinite(Number(existingComponents.food)) &&
     Number.isFinite(Number(existingComponents.transport)) &&
-    Number(existingComponents.stay) >= minStayFloor &&
-    Number(existingComponents.food) >= minFoodFloor &&
-    Number(existingComponents.transport) >= minTransportFloor;
+    Number(existingComponents.stay) >= minStayForClaimedTier &&
+    Number(existingComponents.food) >= minFoodForClaimedTier &&
+    Number(existingComponents.transport) >= minTransportForClaimedTier;
 
   const hasExactMisc = hasExactComp &&
     Number.isFinite(Number(existingComponents.subtotal)) &&
@@ -1642,6 +1689,7 @@ module.exports = {
   allocateAdaptiveBudget,
   allocateSelectiveEnhancedBudget,
   buildAllocationFromEffectiveChoices,
+  getDestinationLocalTransportDescription,
   resolveJourneyBudgetContext,
   resolveJourneyBudgetContextAsync,
   parseCostString,

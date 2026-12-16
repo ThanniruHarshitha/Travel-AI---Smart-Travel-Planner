@@ -43,7 +43,10 @@ const RefinementChat = ({ currentPlan, token, existingChecklist = null, weatherS
           onRefineComplete({
             ...currentPlan,
             itinerary: response.data.itinerary,
-            estimatedCost: response.data.estimatedCost || currentPlan.estimatedCost
+            estimatedCost: response.data.estimatedCost || currentPlan.estimatedCost,
+            ...(response.data.accommodationRecommendations
+              ? { accommodationRecommendations: response.data.accommodationRecommendations }
+              : {})
           }, {
             packingChecklist: response.data.packingChecklist || null
           });
