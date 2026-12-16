@@ -147,14 +147,15 @@ const MyTrips = () => {
         <div className="navbar-container">
           <div 
             className="logo-container" 
-            style={{ margin: 0, cursor: 'pointer' }}
+            style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.6rem', background: 'none', WebkitTextFillColor: 'initial' }}
             onClick={() => navigate('/dashboard')}
           >
-            <Compass size={28} color="#FF6B00" />
-            <span>TravelAI</span>
-            <span className="logo-accent-dots" title="Bharat Edition">
-              <span className="logo-dot saffron"></span>
-              <span className="logo-dot emerald"></span>
+            <span className="logo-badge">
+              <Compass size={20} color="#FFFFFF" />
+            </span>
+            <span className="logo-wordmark">
+              <span className="logo-wordmark-travel">Travel</span>
+              <span className="logo-wordmark-ai">AI</span>
             </span>
           </div>
 
@@ -174,7 +175,7 @@ const MyTrips = () => {
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
-                Plan Trip (₹)
+                Plan Trip
               </button>
             </li>
             <li>
@@ -259,9 +260,9 @@ const MyTrips = () => {
                 <button 
                   onClick={(e) => handleDeleteTrip(selectedTrip._id, e)}
                   className="btn btn-danger"
-                  style={{ width: 'auto' }}
+                  style={{ width: 'auto', color: '#DC2626', background: '#FEF2F2', border: '1px solid #FECACA' }}
                 >
-                  <Trash2 size={16} />
+                  <Trash2 size={16} color="#DC2626" />
                   <span>Delete</span>
                 </button>
               </div>
@@ -286,7 +287,7 @@ const MyTrips = () => {
             <div className="itinerary-hero">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
                 <h1 className="hero-title" style={{ fontSize: '2.4rem', marginBottom: '0.5rem' }}>
-                  {selectedTrip.destination}{selectedTrip.country ? `, ${selectedTrip.country}` : ''}
+                  {selectedTrip.source ? `${selectedTrip.source} → ` : ''}{selectedTrip.destination}{selectedTrip.country ? `, ${selectedTrip.country}` : ''}
                 </h1>
                 {selectedTrip.planType && (
                   <span className={`badge ${selectedTrip.planType === 'enhanced' ? 'badge-upgrade' : 'badge-strict'}`} style={{ fontSize: '0.85rem', padding: '0.35rem 0.9rem' }}>
@@ -313,6 +314,13 @@ const MyTrips = () => {
                     })()}
                   </span>
                 </span>
+                {selectedTrip.transportPreference && (
+                  <span className="hero-pill">
+                    <span style={{ textTransform: 'capitalize' }}>
+                      {selectedTrip.transportPreference.replace('_', ' ')} ({selectedTrip.journeyType === 'one_way' ? 'One Way' : 'Round Trip'})
+                    </span>
+                  </span>
+                )}
                 {selectedTrip.generationSource && (
                   <span className="hero-pill" style={{ borderColor: 'rgba(56, 189, 248, 0.4)', color: '#38BDF8' }}>
                     <span>
@@ -326,6 +334,11 @@ const MyTrips = () => {
 
               {selectedTrip.summary && (
                 <p className="itinerary-summary">{selectedTrip.summary}</p>
+              )}
+              {(selectedTrip.includeIntercityInBudget || selectedTrip.transportPreference === 'self_arranged') && (
+                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.85rem', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.82rem' }}>
+                  ℹ️ Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+                </div>
               )}
 
               {/* Estimated Cost Breakdown */}
@@ -532,61 +545,77 @@ const MyTrips = () => {
             )}
 
             {!loading && trips.length > 0 && (
-              <div className="trips-grid">
+              <div className="trips-grid-alpine">
                 {trips.map((trip) => {
                   const currCode = getCurrencyCode(trip.estimatedCost);
                   return (
                     <div 
                       key={trip._id}
-                      className="saved-trip-card"
+                      className="trip-card-alpine"
                       onClick={() => {
                         setSelectedTrip(trip);
                         setActiveDay(1);
                       }}
                     >
-                      <div className="saved-trip-header">
-                        <h3 className="saved-trip-title">{trip.destination}</h3>
-                        <button
-                          className="btn-delete-trip"
-                          onClick={(e) => handleDeleteTrip(trip._id, e)}
-                          title="Delete itinerary"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-
-                      <div className="saved-trip-meta">
-                        <span className="saved-trip-pill">
-                          <Calendar size={13} color="#FF8A3D" />
-                          <span>{trip.duration} Days</span>
-                        </span>
-                        <span className="saved-trip-pill" style={{ textTransform: 'capitalize' }}>
-                          <Coins size={13} color="#10B981" />
-                          <span>{trip.budget} Tier</span>
-                        </span>
-                        <span className="saved-trip-pill" style={{ textTransform: 'capitalize' }}>
-                          <Users size={13} color="#F59E0B" />
-                          <span>{trip.travelerCount || 1} {trip.travelers || 'traveler'}</span>
+                      <div className="trip-card-banner">
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(255,255,255,0.18)', padding: '0.25rem 0.6rem', borderRadius: '999px' }}>
+                          {trip.destination}{trip.country ? `, ${trip.country}` : ''}
                         </span>
                       </div>
 
-                      {trip.summary && (
-                        <p className="saved-trip-summary">
-                          {trip.summary}
-                        </p>
-                      )}
-
-                      <div className="saved-trip-footer">
-                        <div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Estimated Cost</div>
-                          <div className="saved-trip-price">
-                            {formatCostRange(trip.estimatedCost?.min, trip.estimatedCost?.max, currCode, 'Unavailable')}
-                          </div>
+                      <div style={{ padding: '1.15rem 1.25rem', display: 'flex', flexDirection: 'column', flex: 1 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: '0.65rem' }}>
+                          <h3 className="saved-trip-title" style={{ margin: 0, color: '#0F172A' }}>
+                            {trip.source ? `${trip.source} → ` : ''}{trip.destination}
+                          </h3>
+                          <button
+                            className="btn-delete-trip"
+                            onClick={(e) => handleDeleteTrip(trip._id, e)}
+                            title="Delete itinerary"
+                            style={{ color: '#94A3B8', padding: '0.35rem', borderRadius: '8px', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                          >
+                            <Trash2 size={16} />
+                          </button>
                         </div>
 
-                        <div className="btn-view-details">
-                          <span>View Details</span>
-                          <ArrowRight size={15} />
+                        <div className="saved-trip-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.75rem' }}>
+                          <span className="saved-trip-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', background: '#F1F5F9', color: '#334155', padding: '0.25rem 0.55rem', borderRadius: '999px' }}>
+                            <Calendar size={12} color="#0F766E" />
+                            <span>{trip.duration} {trip.duration === 1 ? 'Day' : 'Days'}</span>
+                          </span>
+                          <span className="saved-trip-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', background: '#F1F5F9', color: '#334155', padding: '0.25rem 0.55rem', borderRadius: '999px', textTransform: 'capitalize' }}>
+                            <Sparkles size={12} color="#F59E0B" />
+                            <span>{trip.budget} Tier</span>
+                          </span>
+                          <span className="saved-trip-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', background: '#F1F5F9', color: '#334155', padding: '0.25rem 0.55rem', borderRadius: '999px', textTransform: 'capitalize' }}>
+                            <Users size={12} color="#0284C7" />
+                            <span>{trip.travelerCount || 1} {trip.travelers || 'traveler'}</span>
+                          </span>
+                          {trip.transportPreference && (
+                            <span className="saved-trip-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', background: '#ECFDF5', color: '#0F766E', padding: '0.25rem 0.55rem', borderRadius: '999px', textTransform: 'capitalize' }}>
+                              <span>{trip.transportPreference.replace('_', ' ')}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {trip.summary && (
+                          <p className="saved-trip-summary" style={{ color: '#475569', fontSize: '0.84rem', lineHeight: 1.5, flex: 1 }}>
+                            {trip.summary}
+                          </p>
+                        )}
+
+                        <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '0.85rem', marginTop: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+                          <div>
+                            <div style={{ fontSize: '0.72rem', color: '#64748B' }}>Estimated Cost</div>
+                            <div className="saved-trip-price budget-tabular" style={{ fontWeight: 700, color: '#0F172A', fontSize: '0.98rem' }}>
+                              {formatCostRange(trip.estimatedCost?.min, trip.estimatedCost?.max, currCode, 'Unavailable')}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', background: '#ECFDF5', color: '#0F766E', padding: '0.45rem 0.85rem', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600 }}>
+                            <span>View Details</span>
+                            <ArrowRight size={14} />
+                          </div>
                         </div>
                       </div>
                     </div>

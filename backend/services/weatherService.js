@@ -74,6 +74,39 @@ const SEASONAL_CLIMATE = {
   }
 };
 
+// Month-specific seasonal climatology (1 = Jan ... 12 = Dec)
+// Source: Typical historical monthly averages (Météo-France / WMO normal ranges, rounded °C).
+// Clearly labeled as seasonal estimates, never daily forecasts.
+const MONTHLY_CLIMATE = {
+  paris: {
+    1:  { minTemp: 2,  maxTemp: 7,  temp: '2°C - 7°C',   condition: 'Cold Winter', advisory: 'Chilly winter weather in Paris; pack a warm coat, scarf, gloves, and layers.' },
+    2:  { minTemp: 3,  maxTemp: 8,  temp: '3°C - 8°C',   condition: 'Cold & Crisp', advisory: 'Pack warm layers and water-resistant walking shoes.' },
+    3:  { minTemp: 5,  maxTemp: 12, temp: '5°C - 12°C',  condition: 'Cool Early Spring', advisory: 'Light layers and a medium jacket recommended.' },
+    4:  { minTemp: 8,  maxTemp: 16, temp: '8°C - 16°C',  condition: 'Mild Spring', advisory: 'Pleasant walking weather; bring a light jacket.' },
+    5:  { minTemp: 11, maxTemp: 20, temp: '11°C - 20°C', condition: 'Pleasant Spring', advisory: 'Comfortable layers and sunglasses recommended.' },
+    6:  { minTemp: 14, maxTemp: 23, temp: '14°C - 23°C', condition: 'Warm Early Summer', advisory: 'Light clothing with an evening layer.' },
+    7:  { minTemp: 16, maxTemp: 25, temp: '16°C - 25°C', condition: 'Warm Summer', advisory: 'Breathable clothing, sunglasses, and water bottle.' },
+    8:  { minTemp: 16, maxTemp: 25, temp: '16°C - 25°C', condition: 'Warm Summer', advisory: 'Breathable clothing and sun protection.' },
+    9:  { minTemp: 13, maxTemp: 21, temp: '13°C - 21°C', condition: 'Mild Early Autumn', advisory: 'Light layers for cooler evenings.' },
+    10: { minTemp: 10, maxTemp: 16, temp: '10°C - 16°C', condition: 'Cool Autumn', advisory: 'Bring a light coat or cardigan and compact umbrella.' },
+    11: { minTemp: 6,  maxTemp: 10, temp: '6°C - 10°C',  condition: 'Chilly Late Autumn', advisory: 'Warm jacket, scarf, and layers recommended.' },
+    12: { minTemp: 3,  maxTemp: 8,  temp: '3°C - 8°C',   condition: 'Cold Winter', advisory: 'Chilly December weather in Paris; pack a warm coat, scarf, gloves, and layers.' }
+  }
+};
+
+function getSeasonalForDate(cityKey, dateObj, fallbackSeasonal) {
+  const monthNum = dateObj.getUTCMonth() + 1;
+  const monthly = MONTHLY_CLIMATE[cityKey]?.[monthNum];
+  if (monthly) {
+    return {
+      ...monthly,
+      clothing: fallbackSeasonal?.clothing || ['Warm coat', 'Layered clothing', 'Scarf & gloves'],
+      climateSource: 'monthly-climatology'
+    };
+  }
+  return fallbackSeasonal || null;
+}
+
 const SIGNIFICANT_CONDITION_PRIORITY = ['Thunderstorm', 'Snow', 'Rain', 'Drizzle', 'Squall', 'Tornado', 'Mist', 'Fog', 'Haze', 'Clouds', 'Clear'];
 
 function pickRepresentativeCondition(intervals) {
@@ -224,43 +257,46 @@ async function getDestinationWeather(destinationName, { dateMode = null, startDa
         dataClassification: 'forecast',
         source: 'openweathermap-forecast'
       });
-    } else if (seasonal) {
-      seasonalDaysCount++;
-      tripWeather.push({
-        day: i + 1,
-        date: dateStr,
-        minTemp: seasonal.minTemp,
-        maxTemp: seasonal.maxTemp,
-        condition: seasonal.condition,
-        description: 'Seasonal climatology estimate',
-        icon: null,
-        pop: null,
-        rainfall: null,
-        snowfall: null,
-        humidity: null,
-        windSpeed: null,
-        isPartial: false,
-        dataClassification: 'seasonal_estimate',
-        source: 'seasonal-climatology'
-      });
     } else {
-      tripWeather.push({
-        day: i + 1,
-        date: dateStr,
-        minTemp: null,
-        maxTemp: null,
-        condition: 'Unavailable',
-        description: 'Weather data unavailable for this date',
-        icon: null,
-        pop: null,
-        rainfall: null,
-        snowfall: null,
-        humidity: null,
-        windSpeed: null,
-        isPartial: false,
-        dataClassification: 'unavailable',
-        source: 'unavailable'
-      });
+      const daySeasonal = getSeasonalForDate(cityKey, d, seasonal);
+      if (daySeasonal) {
+        seasonalDaysCount++;
+        tripWeather.push({
+          day: i + 1,
+          date: dateStr,
+          minTemp: daySeasonal.minTemp,
+          maxTemp: daySeasonal.maxTemp,
+          condition: daySeasonal.condition,
+          description: 'Typical seasonal climate estimate (monthly average)',
+          icon: null,
+          pop: null,
+          rainfall: null,
+          snowfall: null,
+          humidity: null,
+          windSpeed: null,
+          isPartial: false,
+          dataClassification: 'seasonal_estimate',
+          source: daySeasonal.climateSource || 'seasonal-climatology'
+        });
+      } else {
+        tripWeather.push({
+          day: i + 1,
+          date: dateStr,
+          minTemp: null,
+          maxTemp: null,
+          condition: 'Unavailable',
+          description: 'Weather data unavailable for this date',
+          icon: null,
+          pop: null,
+          rainfall: null,
+          snowfall: null,
+          humidity: null,
+          windSpeed: null,
+          isPartial: false,
+          dataClassification: 'unavailable',
+          source: 'unavailable'
+        });
+      }
     }
   }
   }

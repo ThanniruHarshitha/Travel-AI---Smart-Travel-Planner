@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert, BedDouble, Utensils, Car, Ticket, ShieldCheck } from 'lucide-react';
 import {
   formatCurrency,
   formatCostRange,
@@ -30,12 +30,14 @@ const BudgetSummaryPanel = ({
     statusInfo.tone === 'warning' ? AlertTriangle : Info;
 
   const componentCards = [
-    { key: 'stay', label: 'Accommodation', numeric: components?.stay, text: breakdown.stay },
-    { key: 'food', label: 'Food & Dining', numeric: components?.food, text: breakdown.food },
-    { key: 'transport', label: 'Local Transport', numeric: components?.transport, text: breakdown.transport },
-    { key: 'activities', label: 'Activities', numeric: components?.activities, text: breakdown.activities },
-    { key: 'misc', label: 'Miscellaneous', numeric: components?.misc, text: breakdown.misc }
+    { key: 'stay', label: 'Accommodation', icon: <BedDouble size={14} color="#0F766E" />, numeric: components?.stay, text: breakdown.stay },
+    { key: 'food', label: 'Food & Dining', icon: <Utensils size={14} color="#F59E0B" />, numeric: components?.food, text: breakdown.food },
+    { key: 'transport', label: 'Local Transport', icon: <Car size={14} color="#0284C7" />, numeric: components?.transport, text: breakdown.transport },
+    { key: 'activities', label: 'Activities', icon: <Ticket size={14} color="#4F46E5" />, numeric: components?.activities, text: breakdown.activities },
+    { key: 'misc', label: 'Miscellaneous', icon: <ShieldCheck size={14} color="#64748B" />, numeric: components?.misc, text: breakdown.misc }
   ];
+
+  const totalForBar = isValidFiniteNumber(components?.total) && components.total > 0 ? components.total : 0;
 
   return (
     <div className="budget-summary-panel">
@@ -43,10 +45,21 @@ const BudgetSummaryPanel = ({
       <div className={`budget-status-banner tone-${statusInfo.tone}`} id="budget-status-banner">
         <StatusIcon size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
         <div>
-          <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{statusInfo.title}</div>
-          <div style={{ fontSize: '0.83rem', opacity: 0.92, marginTop: '0.15rem' }}>{statusInfo.message}</div>
+          <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{statusInfo.title}</div>
+          <div className="budget-status-subtitle" style={{ fontSize: '0.83rem', marginTop: '0.15rem' }}>{statusInfo.message}</div>
         </div>
       </div>
+
+      {/* Visual Multi-Segment Proportional Cost Breakdown Bar */}
+      {totalForBar > 0 && (
+        <div className="budget-stacked-bar" aria-label="Proportional cost breakdown">
+          <div className="budget-seg-stay" style={{ width: `${Math.max(0, ((components?.stay || 0) / totalForBar) * 100)}%` }} title={`Accommodation: ${formatCurrency(components?.stay, curr)}`} />
+          <div className="budget-seg-food" style={{ width: `${Math.max(0, ((components?.food || 0) / totalForBar) * 100)}%` }} title={`Food: ${formatCurrency(components?.food, curr)}`} />
+          <div className="budget-seg-transport" style={{ width: `${Math.max(0, ((components?.transport || 0) / totalForBar) * 100)}%` }} title={`Transport: ${formatCurrency(components?.transport, curr)}`} />
+          <div className="budget-seg-activities" style={{ width: `${Math.max(0, ((components?.activities || 0) / totalForBar) * 100)}%` }} title={`Activities: ${formatCurrency(components?.activities, curr)}`} />
+          <div className="budget-seg-misc" style={{ width: `${Math.max(0, ((components?.misc || 0) / totalForBar) * 100)}%` }} title={`Misc: ${formatCurrency(components?.misc, curr)}`} />
+        </div>
+      )}
 
       {/* Primary Total & Per-Person Cards */}
       <div className="cost-grid">
@@ -81,7 +94,7 @@ const BudgetSummaryPanel = ({
             {formatCurrency(estimatedCost.perPerson, curr, 'Unavailable')}
           </div>
           {isValidFiniteNumber(estimatedCost.budgetShortfall) && estimatedCost.budgetShortfall > 0 && (
-            <div className="budget-component-sub" style={{ color: '#FCA5A5' }}>
+            <div className="budget-component-sub" style={{ color: 'var(--color-error)' }}>
               Shortfall: {formatCurrency(estimatedCost.budgetShortfall, curr)}
             </div>
           )}
@@ -95,7 +108,10 @@ const BudgetSummaryPanel = ({
             : (item.text || 'Unavailable');
           return (
             <div className="cost-card" key={item.key}>
-              <div className="cost-card-header">{item.label}</div>
+              <div className="cost-card-header" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                {item.icon}
+                <span>{item.label}</span>
+              </div>
               <div className="cost-card-val" style={{ fontSize: hasNumericField ? '1rem' : '0.85rem' }}>
                 {displayValue}
               </div>
@@ -110,7 +126,7 @@ const BudgetSummaryPanel = ({
       {/* Optimization Notes */}
       {notes.length > 0 && (
         <div className="budget-notes-box" id="budget-optimization-notes">
-          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem', color: '#FDE68A' }}>
+          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem', color: 'var(--color-warning)' }}>
             Budget & Optimization Notes
           </div>
           <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
@@ -131,7 +147,7 @@ const BudgetSummaryPanel = ({
             Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Transport: <strong>{estimatedCost.effectiveChoices.transport}</strong>
           </div>
           {Array.isArray(estimatedCost.compromises) && estimatedCost.compromises.length > 0 && (
-            <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem', color: '#FDE68A' }}>
+            <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem', color: 'var(--color-warning)' }}>
               {estimatedCost.compromises.map((c, idx) => (
                 <li key={idx}>{c}</li>
               ))}
@@ -143,10 +159,10 @@ const BudgetSummaryPanel = ({
       {/* Currency / Activity Cost Validation Errors */}
       {errors.length > 0 && (
         <div className="budget-errors-box" id="budget-validation-errors">
-          <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.4rem', color: '#FCA5A5' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.4rem', color: 'var(--color-error)' }}>
             Activity Cost Validation Errors ({errors.length})
           </div>
-          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: '#FECACA' }}>
+          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--color-error)' }}>
             {errors.map((err, idx) => (
               <li key={idx} style={{ marginBottom: '0.25rem' }}>
                 <strong>Day {err.day ?? '?'}</strong>
@@ -161,7 +177,7 @@ const BudgetSummaryPanel = ({
       {(estimatedCost.validationStatus === 'exceeds_budget_infeasible' ||
         estimatedCost.validationStatus === 'exceeds_budget_ceiling') && (
         <div className="budget-notes-box" id="budget-exceeded-suggestions">
-          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.3rem', color: '#FCA5A5' }}>
+          <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.3rem', color: 'var(--color-error)' }}>
             Suggested Ways to Fit Your Budget
           </div>
           <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>

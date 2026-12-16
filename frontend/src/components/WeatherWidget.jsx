@@ -135,8 +135,8 @@ const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
               <div
                 key={d.day}
                 style={{
-                  background: 'rgba(15, 23, 42, 0.5)',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid var(--border-glass)',
                   borderRadius: '8px',
                   padding: '0.55rem 0.65rem',
                   fontSize: '0.78rem'
@@ -158,11 +158,11 @@ const WeatherWidget = ({ destination = 'Goa', initialData = null }) => {
                     {d.minTemp !== null && d.maxTemp !== null ? `${d.minTemp}°–${d.maxTemp}°C` : 'N/A'}
                   </span>
                 </div>
-                <div style={{ color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>{d.condition || 'Unavailable'}</div>
+                <div style={{ color: '#475569', fontWeight: 500, marginBottom: '0.2rem' }}>{d.condition || 'Unavailable'}</div>
                 {d.pop !== null && d.pop !== undefined && (
-                  <div style={{ color: '#60A5FA', fontSize: '0.72rem' }}>Precip: {d.pop}%</div>
+                  <div style={{ color: '#0369A1', fontSize: '0.72rem', fontWeight: 500 }}>Precip: {d.pop}%</div>
                 )}
-                <div style={{ marginTop: '0.25rem', fontSize: '0.68rem', color: d.dataClassification === 'forecast' ? '#34D399' : '#FBBF24' }}>
+                <div style={{ marginTop: '0.25rem', fontSize: '0.68rem', fontWeight: 600, color: d.dataClassification === 'forecast' ? '#0F766E' : '#B45309' }}>
                   {d.dataClassification === 'forecast'
                     ? (d.isPartial ? 'Partial Forecast' : 'Forecast')
                     : d.dataClassification === 'seasonal_estimate'

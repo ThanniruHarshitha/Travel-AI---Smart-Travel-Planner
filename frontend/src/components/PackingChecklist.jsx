@@ -63,14 +63,16 @@ const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Go
       <div className="packing-modal-card" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="packing-modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <Briefcase size={22} color="#FF6B00" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <span style={{ width: 38, height: 38, borderRadius: '10px', background: '#CCFBF1', color: '#0F766E', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Briefcase size={20} color="#0F766E" />
+            </span>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700 }}>
+              <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700, color: '#0F172A' }}>
                 Smart Packing Checklist: {destination}
               </h3>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                Weather & activity tailored essentials
+              <span style={{ fontSize: '0.8rem', color: '#64748B' }}>
+                Weather &amp; activity tailored essentials
               </span>
             </div>
           </div>
@@ -86,14 +88,14 @@ const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Go
 
         {/* Progress Bar */}
         <div className="packing-progress-section">
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem', fontWeight: 600 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem', fontWeight: 600, color: '#0F172A' }}>
             <span>Packed: {completedCount} / {items.length} items</span>
-            <span style={{ color: progressPercent === 100 ? '#10B981' : '#FF8A3D' }}>{progressPercent}% Complete</span>
+            <span style={{ color: '#0F766E' }}>{progressPercent}% Complete</span>
           </div>
           <div className="progress-bar-bg">
             <div 
               className="progress-bar-fill" 
-              style={{ width: `${progressPercent}%`, backgroundColor: progressPercent === 100 ? '#10B981' : '#FF6B00' }}
+              style={{ width: `${progressPercent}%`, backgroundColor: '#0F766E' }}
             ></div>
           </div>
         </div>
@@ -156,12 +158,12 @@ const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Go
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                   <span className="packing-item-text">{item.item || item.name}</span>
                   {item.quantity > 1 && (
-                    <span style={{ fontSize: '0.72rem', color: '#FDBA74', fontWeight: 600 }}>
+                    <span style={{ fontSize: '0.72rem', color: '#115E59', background: '#F0FDFA', border: '1px solid #CCFBF1', padding: '1px 7px', borderRadius: '6px', fontWeight: 600 }}>
                       ×{item.quantity} {item.quantityScope === 'group' ? '(group)' : '(per person)'}
                     </span>
                   )}
                   {item.priority && (
-                    <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', background: item.priority === 'essential' ? 'rgba(239,68,68,0.18)' : 'rgba(56,189,248,0.15)', color: item.priority === 'essential' ? '#FCA5A5' : '#7DD3FC', textTransform: 'capitalize' }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 600, padding: '1px 7px', borderRadius: '5px', background: item.priority === 'essential' ? '#FFF1F2' : '#F0F9FF', color: item.priority === 'essential' ? '#BE123C' : '#0369A1', textTransform: 'capitalize' }}>
                       {item.priority}
                     </span>
                   )}
@@ -194,12 +196,12 @@ const PackingChecklist = ({ checklist = [], onUpdateChecklist, destination = 'Go
         </div>
 
         {/* Footer */}
-        <div className="packing-modal-footer">
+        <div className="packing-modal-footer" style={{ background: '#F8FAFC', borderTop: '1px solid #E2E8F0', margin: '0.75rem -1.5rem -1.5rem', padding: '0.9rem 1.5rem', borderRadius: '0 0 16px 16px' }}>
           <button 
             type="button" 
             onClick={handleReset} 
             className="btn btn-secondary" 
-            style={{ width: 'auto', padding: '0.5rem 1rem' }}
+            style={{ width: 'auto', padding: '0.5rem 1rem', background: '#FFFFFF', border: '1px solid #CBD5E1', color: '#334155', borderRadius: '10px' }}
           >
             <RotateCcw size={15} />
             <span>Reset All</span>

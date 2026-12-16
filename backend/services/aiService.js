@@ -329,8 +329,8 @@ const destinationKnowledge = {
   },
   paris: {
     country: 'France',
-    currency: 'EUR',
-    currencySymbol: '€',
+    currency: 'USD',
+    currencySymbol: '$',
     themes: ['Romantic Seine & Iconic Monuments', 'Art Masterpieces at the Louvre', 'Bohemian Charm of Montmartre', 'Royal Grandeur & Haussmann Boulevards', 'Latin Quarter & Historic Cafes'],
     attractions: [
       { name: 'Eiffel Tower & Champ de Mars', location: '7th Arrondissement', cost: { budget: '$20', moderate: '$35', luxury: '$120' }, tip: 'Book summit access online or picnic on the lawns during the evening sparkle.' },
@@ -423,6 +423,20 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
         actTips = isPremiumLuxury
           ? `${gen.tips} Priority VIP booking & private chauffeur drop-off.`
           : gen.tips;
+      }
+
+      // Ensure attraction cost matches target itinerary currency using documented planning rate (1 USD = 84 INR)
+      if (actCost && !/^free\b/i.test(String(actCost).trim())) {
+        const rawStr = String(actCost);
+        const numMatch = rawStr.replace(/,/g, '').match(/[0-9]+(?:\.[0-9]+)?/);
+        const numVal = numMatch ? parseFloat(numMatch[0]) : null;
+        if (numVal !== null) {
+          if (currency === 'INR' && /\$|usd/i.test(rawStr)) {
+            actCost = `₹${Math.round(numVal * 84).toLocaleString('en-IN')}`;
+          } else if (currency === 'USD' && /₹|rs\.?|inr/i.test(rawStr)) {
+            actCost = `$${Math.max(1, Math.round(numVal / 84))}`;
+          }
+        }
       }
 
       // Enforce remainingActivityAllowance in constrained procedural fallback via genuine substitution (never relabel paid attractions as Free)
@@ -525,7 +539,20 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
  * Procedural Dual Synthesis
  */
 function synthesizeItinerary(params) {
-  const { destination, duration = 3, budget = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', maxBudget = null } = params;
+  const {
+    source = null,
+    destination,
+    duration = 3,
+    budget = 'moderate',
+    travelers = 'solo',
+    travelerCount = 1,
+    interests = [],
+    currency = 'INR',
+    maxBudget = null,
+    transportPreference = 'recommend',
+    journeyType = 'round_trip',
+    includeIntercityInBudget = false
+  } = params;
   const normDest = destination.trim().toLowerCase();
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
@@ -625,10 +652,29 @@ function synthesizeItinerary(params) {
     : null;
   const indicativeTarget = Number.isFinite(parsedMaxBudget) ? Math.round(parsedMaxBudget * 1.45) : null;
 
+  const cleanSource = source && typeof source === 'string' && source.trim() ? source.trim() : null;
+  const cleanTransport = transportPreference || 'recommend';
+  const cleanJourneyType = journeyType || 'round_trip';
+  const cleanIncludeIntercity = Boolean(includeIntercityInBudget);
+
+  strictPlan.source = cleanSource;
+  strictPlan.transportPreference = cleanTransport;
+  strictPlan.journeyType = cleanJourneyType;
+  strictPlan.includeIntercityInBudget = cleanIncludeIntercity;
+
+  enhancedPlan.source = cleanSource;
+  enhancedPlan.transportPreference = cleanTransport;
+  enhancedPlan.journeyType = cleanJourneyType;
+  enhancedPlan.includeIntercityInBudget = cleanIncludeIntercity;
+
   return {
+    source: cleanSource,
     destination: geoCenter.normalized,
     country: geoCenter.country,
     coordinates: { lat: geoCenter.lat, lng: geoCenter.lng },
+    transportPreference: cleanTransport,
+    journeyType: cleanJourneyType,
+    includeIntercityInBudget: cleanIncludeIntercity,
     duration: strictPlan.duration,
     budget: strictPlan.budget,
     travelers,
@@ -674,6 +720,7 @@ function synthesizeItinerary(params) {
  */
 async function generateTripPlan(params) {
   const {
+    source = null,
     destination,
     duration = params.duration || params.days || 3,
     budget = 'moderate',
@@ -685,7 +732,10 @@ async function generateTripPlan(params) {
     startDate = null,
     endDate = null,
     dateMode = null,
-    travelMonth = null
+    travelMonth = null,
+    transportPreference = 'recommend',
+    journeyType = 'round_trip',
+    includeIntercityInBudget = false
   } = params;
 
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
@@ -772,7 +822,11 @@ async function generateTripPlan(params) {
     parsedMaxBudget,
     adaptiveAllocation,
     weatherSnapshot,
-    packingChecklist
+    packingChecklist,
+    source: source && typeof source === 'string' && source.trim() ? source.trim() : null,
+    transportPreference: transportPreference || 'recommend',
+    journeyType: journeyType || 'round_trip',
+    includeIntercityInBudget: Boolean(includeIntercityInBudget)
   };
 
   const tierDescriptions = {
@@ -1199,18 +1253,26 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
   );
 
   parsed.strictPlan.planType = 'strict';
+  parsed.strictPlan.source = ctx.source || null;
   parsed.strictPlan.destination = ctx.geo.normalized;
   parsed.strictPlan.duration = ctx.duration;
   parsed.strictPlan.budget = strictTier;
   parsed.strictPlan.travelers = ctx.travelers;
   parsed.strictPlan.travelerCount = ctx.count;
+  parsed.strictPlan.transportPreference = ctx.transportPreference || 'recommend';
+  parsed.strictPlan.journeyType = ctx.journeyType || 'round_trip';
+  parsed.strictPlan.includeIntercityInBudget = Boolean(ctx.includeIntercityInBudget);
 
   parsed.enhancedPlan.planType = 'enhanced';
+  parsed.enhancedPlan.source = ctx.source || null;
   parsed.enhancedPlan.destination = ctx.geo.normalized;
   parsed.enhancedPlan.duration = ctx.duration;
   parsed.enhancedPlan.budget = enhancedTier;
   parsed.enhancedPlan.travelers = ctx.travelers;
   parsed.enhancedPlan.travelerCount = ctx.count;
+  parsed.enhancedPlan.transportPreference = ctx.transportPreference || 'recommend';
+  parsed.enhancedPlan.journeyType = ctx.journeyType || 'round_trip';
+  parsed.enhancedPlan.includeIntercityInBudget = Boolean(ctx.includeIntercityInBudget);
 
   // Execute independent budget validation on Strict Plan using user's actual maxBudget
   const validatedStrictCost = validateAndOptimizeBudget({
@@ -1278,9 +1340,13 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
         ])
   };
 
+  parsed.source = ctx.source || null;
   parsed.destination = ctx.geo.normalized;
   parsed.country = ctx.geo.country;
   parsed.coordinates = { lat: ctx.geo.lat, lng: ctx.geo.lng };
+  parsed.transportPreference = ctx.transportPreference || 'recommend';
+  parsed.journeyType = ctx.journeyType || 'round_trip';
+  parsed.includeIntercityInBudget = Boolean(ctx.includeIntercityInBudget);
   parsed.duration = ctx.duration;
   parsed.budget = strictTier;
   parsed.travelers = ctx.travelers;

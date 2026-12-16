@@ -1,15 +1,15 @@
 import React, { useContext, useState } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Compass, 
-  Map, 
-  Globe, 
-  Coins, 
-  CloudSun, 
-  Briefcase, 
-  Plane, 
-  LogOut, 
+import {
+  Compass,
+  Map,
+  Globe,
+  Coins,
+  CloudSun,
+  Briefcase,
+  Plane,
+  LogOut,
   Sparkles,
   ArrowRight,
   MapPin
@@ -225,40 +225,41 @@ const Dashboard = () => {
       {/* Navigation Header */}
       <nav className="navbar">
         <div className="navbar-container">
-          <div 
-            className="logo-container" 
-            style={{ margin: 0, cursor: 'pointer' }}
+          <div
+            className="logo-container"
+            style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.6rem', background: 'none', WebkitTextFillColor: 'initial' }}
             onClick={() => navigate('/dashboard')}
           >
-            <Compass size={28} color="#FF6B00" />
-            <span>TravelAI</span>
-            <span className="logo-accent-dots" title="Bharat Edition">
-              <span className="logo-dot saffron"></span>
-              <span className="logo-dot emerald"></span>
+            <span className="logo-badge">
+              <Compass size={20} color="#FFFFFF" />
+            </span>
+            <span className="logo-wordmark">
+              <span className="logo-wordmark-travel">Travel</span>
+              <span className="logo-wordmark-ai">AI</span>
             </span>
           </div>
-          
+
           <ul className="nav-links">
             <li>
-              <button 
+              <button
                 onClick={() => navigate('/dashboard')}
                 className="nav-link active"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+                style={{ border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
                 Home
               </button>
             </li>
             <li>
-              <button 
+              <button
                 onClick={() => navigate('/plan-trip')}
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
-                Plan Trip (₹)
+                Plan Trip
               </button>
             </li>
             <li>
-              <button 
+              <button
                 onClick={() => navigate('/my-trips')}
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
@@ -267,8 +268,8 @@ const Dashboard = () => {
               </button>
             </li>
             <li>
-              <button 
-                onClick={handleLogout} 
+              <button
+                onClick={handleLogout}
                 className="nav-link nav-link-logout btn-logout"
                 id="logout-button"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
@@ -284,7 +285,7 @@ const Dashboard = () => {
       {/* Main Content */}
       <main className="dashboard-main">
         {/* ================= HERO BANNER ================= */}
-        <section 
+        <section
           className="dashboard-hero"
           style={{
             backgroundImage: `url('https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=1600&q=80')`
@@ -306,7 +307,7 @@ const Dashboard = () => {
             </p>
 
             <div className="hero-ctas">
-              <button 
+              <button
                 className="btn btn-primary"
                 onClick={() => navigate('/plan-trip')}
                 id="cta-start-trip"
@@ -315,7 +316,7 @@ const Dashboard = () => {
                 <span>Start AI Trip Planner (₹)</span>
               </button>
 
-              <button 
+              <button
                 className="btn btn-secondary"
                 onClick={() => {
                   const el = document.getElementById('popular-destinations');
@@ -339,32 +340,41 @@ const Dashboard = () => {
           </div>
 
           <div className="modules-grid">
-            {modules.map((mod) => (
-              <div 
-                key={mod.id} 
-                className={`module-card ${mod.active ? 'active-module-card' : ''}`}
-                onClick={() => mod.active && handleModuleClick(mod)}
-                style={{ cursor: mod.active ? 'pointer' : 'default' }}
-                id={`module-card-${mod.id}`}
-              >
-                <div className="card-header-icon">
-                  {mod.icon}
-                </div>
-                <h3 className="module-title">{mod.title}</h3>
-                <p className="module-desc">{mod.description}</p>
-                <div className="card-footer">
-                  <span className={`badge ${mod.active ? 'badge-active' : 'badge-coming-soon'}`}>
-                    {mod.active && <Sparkles size={12} style={{ marginRight: '4px' }} />}
-                    {mod.badge}
-                  </span>
-                  {mod.active && (
-                    <span style={{ color: '#FF8A3D', display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.85rem', fontWeight: 600 }}>
-                      Launch <ArrowRight size={14} />
+            {modules.map((mod, idx) => {
+              const accents = [
+                { border: '#0F766E', bg: '#CCFBF1', color: '#0F766E' },
+                { border: '#D97706', bg: '#FEF3C7', color: '#B45309' },
+                { border: '#0284C7', bg: '#E0F2FE', color: '#0369A1' },
+                { border: '#4F46E5', bg: '#E0E7FF', color: '#4338CA' }
+              ];
+              const accent = accents[idx % accents.length];
+              return (
+                <div
+                  key={mod.id}
+                  className={`module-card ${mod.active ? 'active-module-card' : ''}`}
+                  onClick={() => mod.active && handleModuleClick(mod)}
+                  style={{ cursor: mod.active ? 'pointer' : 'default', borderTop: `3px solid ${accent.border}` }}
+                  id={`module-card-${mod.id}`}
+                >
+                  <div className="card-header-icon" style={{ background: accent.bg, color: accent.color }}>
+                    {mod.icon}
+                  </div>
+                  <h3 className="module-title">{mod.title}</h3>
+                  <p className="module-desc">{mod.description}</p>
+                  <div className="card-footer">
+                    <span className={`badge ${mod.active ? 'badge-active' : 'badge-coming-soon'}`}>
+                      {mod.active && <Sparkles size={12} style={{ marginRight: '4px' }} />}
+                      {mod.badge}
                     </span>
-                  )}
+                    {mod.active && (
+                      <span style={{ color: accent.color, display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.85rem', fontWeight: 600 }}>
+                        Explore <ArrowRight size={14} />
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -399,7 +409,7 @@ const Dashboard = () => {
               <h2 className="section-title">Top Indian Destinations</h2>
               <p className="section-desc">Handcrafted AI travel itineraries starting from iconic Indian hubs</p>
             </div>
-            <button 
+            <button
               className="btn btn-secondary"
               style={{ width: 'auto', padding: '0.5rem 1rem', fontSize: '0.85rem' }}
               onClick={() => navigate('/plan-trip')}
@@ -411,7 +421,7 @@ const Dashboard = () => {
 
           <div className="destinations-grid">
             {topDestinations.map((dest) => (
-              <div 
+              <div
                 key={dest.id}
                 className="destination-card"
                 style={{ backgroundImage: `url('${dest.image}')` }}
@@ -426,7 +436,7 @@ const Dashboard = () => {
                 <div className="dest-content">
                   <h3 className="dest-name">{dest.name}</h3>
                   <div className="dest-state">
-                    <MapPin size={13} color="#FF8A3D" />
+                    <MapPin size={13} color="#99F6E4" />
                     <span>{dest.state} • {dest.duration} Days</span>
                   </div>
                   <p className="dest-highlights">{dest.highlights}</p>
@@ -458,7 +468,7 @@ const Dashboard = () => {
                   <span className="estimator-tier-tag">{currentTier.tier}</span>
                 </div>
 
-                <input 
+                <input
                   type="range"
                   min="2000"
                   max="50000"
@@ -485,8 +495,8 @@ const Dashboard = () => {
                 <h4 className="preview-title">Recommended Getaways in this Range</h4>
                 <div className="preview-destinations">
                   {currentTier.destinations.map((place, idx) => (
-                    <span 
-                      key={idx} 
+                    <span
+                      key={idx}
                       className="preview-dest-chip"
                       onClick={() => handlePlanDestination(place, 3, currentTier.budgetVal)}
                       style={{ cursor: 'pointer' }}
@@ -496,7 +506,7 @@ const Dashboard = () => {
                   ))}
                 </div>
 
-                <button 
+                <button
                   className="btn btn-primary"
                   onClick={() => handlePlanDestination(currentTier.destinations[0], 3, currentTier.budgetVal)}
                   id="estimator-plan-btn"

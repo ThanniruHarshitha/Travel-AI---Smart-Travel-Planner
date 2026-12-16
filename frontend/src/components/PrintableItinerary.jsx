@@ -45,7 +45,7 @@ const PrintableItinerary = ({
         <div>
           <div className="print-brand">TravelAI • Smart Travel Planner</div>
           <h1 className="print-title">
-            {plan.destination}{country ? `, ${country}` : ''}
+            {plan.source ? `${plan.source} → ` : ''}{plan.destination}{country ? `, ${country}` : ''}
           </h1>
         </div>
         <div className="print-meta-badge">{planLabel}</div>
@@ -55,6 +55,11 @@ const PrintableItinerary = ({
       <div className="print-meta-row">
         <span><strong>Duration:</strong> {plan.duration} {plan.duration === 1 ? 'Day' : 'Days'}</span>
         <span><strong>Travelers:</strong> {travelerLabel}</span>
+        {plan.transportPreference && (
+          <span style={{ textTransform: 'capitalize' }}>
+            <strong>Transport:</strong> {plan.transportPreference.replace('_', ' ')} ({plan.journeyType === 'one_way' ? 'One Way' : 'Round Trip'})
+          </span>
+        )}
         <span><strong>Budget Tier:</strong> {(plan.budget || 'moderate').toUpperCase()}</span>
         {isValidFiniteNumber(maxBudget) && maxBudget > 0 && (
           <span><strong>Max Budget:</strong> {formatCurrency(maxBudget, curr)}</span>
@@ -65,6 +70,11 @@ const PrintableItinerary = ({
       </div>
 
       {plan.summary && <p className="print-summary">{plan.summary}</p>}
+      {(plan.includeIntercityInBudget || plan.transportPreference === 'self_arranged') && (
+        <div className="print-budget-status" style={{ marginBottom: '0.75rem' }}>
+          <strong>Note:</strong> Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+        </div>
+      )}
 
       {/* Budget Summary */}
       <div className="print-section">

@@ -46,7 +46,14 @@ import {
   Edit3,
   Trash2,
   Globe,
-  ShieldCheck
+  ShieldCheck,
+  Plane,
+  Train,
+  Bus,
+  Car,
+  ArrowRight,
+  ArrowLeftRight,
+  Info
 } from 'lucide-react';
 
 const popularDestinations = [
@@ -82,14 +89,15 @@ const travelerOptions = [
   { id: 'solo', label: 'Solo', icon: '🎒', defaultCount: 1 },
   { id: 'couple', label: 'Couple', icon: '💑', defaultCount: 2 },
   { id: 'family', label: 'Family', icon: '👨‍👩‍👧', defaultCount: 4 },
-  { id: 'friends', label: 'Friends', icon: '👥', defaultCount: 4 }
+  { id: 'friends', label: 'Friends', icon: '👥', defaultCount: 4 },
+  { id: 'group', label: 'Group', icon: '🧭', defaultCount: 2 }
 ];
 
 const rotatingQuotes = [
-  "Researching current travel information & local spots...",
+  "Gathering destination context and local highlights...",
   "Synthesizing morning, afternoon, and evening schedules with Groq AI...",
   "Validating strict budget limits and independent calculations...",
-  "Finalizing your dual-tier smart itinerary with verified recommendations..."
+  "Finalizing your dual-tier itinerary with estimated cost breakdowns..."
 ];
 
 const TripPlanner = () => {
@@ -102,7 +110,11 @@ const TripPlanner = () => {
   const [parsedMeta, setParsedMeta] = useState({});
 
   // Wizard form state
+  const [source, setSource] = useState('');
   const [destination, setDestination] = useState('');
+  const [transportPreference, setTransportPreference] = useState('recommend');
+  const [journeyType, setJourneyType] = useState('round_trip');
+  const [includeIntercityInBudget, setIncludeIntercityInBudget] = useState(false);
   const [duration, setDuration] = useState(3);
   const [budget, setBudget] = useState('moderate');
   const [travelers, setTravelers] = useState('solo');
@@ -169,10 +181,50 @@ const TripPlanner = () => {
     return () => clearInterval(timer);
   }, [isGenerating]);
 
+  // Track which fields were last populated by the NL parser so removed phrases clear stale values without clobbering manual overrides
+  const parserOwnedRef = useRef({
+    source: false,
+    destination: false,
+    transportPreference: false,
+    journeyType: false,
+    dateMode: false,
+    maxBudget: false,
+    currency: false,
+    travelers: false,
+    budget: false
+  });
+
   // Natural language prompt parsing engine
   const parseNaturalPrompt = (text) => {
     if (!text.trim()) {
       setParsedMeta({});
+      if (parserOwnedRef.current.source) {
+        setSource('');
+        parserOwnedRef.current.source = false;
+      }
+      if (parserOwnedRef.current.destination) {
+        setDestination('');
+        parserOwnedRef.current.destination = false;
+      }
+      if (parserOwnedRef.current.transportPreference) {
+        setTransportPreference('recommend');
+        parserOwnedRef.current.transportPreference = false;
+      }
+      if (parserOwnedRef.current.journeyType) {
+        setJourneyType('round_trip');
+        parserOwnedRef.current.journeyType = false;
+      }
+      if (parserOwnedRef.current.dateMode) {
+        setDateMode('undecided');
+        setStartDate('');
+        setEndDate('');
+        setTravelMonth('');
+        parserOwnedRef.current.dateMode = false;
+      }
+      if (parserOwnedRef.current.maxBudget) {
+        setMaxBudget('');
+        parserOwnedRef.current.maxBudget = false;
+      }
       return;
     }
 
@@ -180,17 +232,84 @@ const TripPlanner = () => {
     setParsedMeta(detected);
 
     // Synchronize to form state
-    if (detected.destination) setDestination(detected.destination);
+    if (detected.source) {
+      setSource(detected.source);
+      parserOwnedRef.current.source = true;
+    } else if (parserOwnedRef.current.source) {
+      setSource('');
+      parserOwnedRef.current.source = false;
+    }
+    if (detected.destination) {
+      setDestination(detected.destination);
+      parserOwnedRef.current.destination = true;
+    } else if (parserOwnedRef.current.destination) {
+      setDestination('');
+      parserOwnedRef.current.destination = false;
+    }
+    if (detected.transportPreference) {
+      setTransportPreference(detected.transportPreference);
+      parserOwnedRef.current.transportPreference = true;
+    } else if (parserOwnedRef.current.transportPreference) {
+      setTransportPreference('recommend');
+      parserOwnedRef.current.transportPreference = false;
+    }
+    if (detected.journeyType) {
+      setJourneyType(detected.journeyType);
+      parserOwnedRef.current.journeyType = true;
+    } else if (parserOwnedRef.current.journeyType) {
+      setJourneyType('round_trip');
+      parserOwnedRef.current.journeyType = false;
+    }
     if (detected.duration) setDuration(detected.duration);
-    if (detected.travelerCount) setTravelerCount(detected.travelerCount);
-    if (detected.travelers) setTravelers(detected.travelers);
-    if (detected.currency) setCurrency(detected.currency);
-    if (detected.maxBudget) setMaxBudget(detected.maxBudget.toString());
-    if (detected.budget) setBudget(detected.budget);
-    if (detected.dateMode) setDateMode(detected.dateMode);
-    if (detected.startDate) setStartDate(detected.startDate);
-    if (detected.endDate) setEndDate(detected.endDate);
-    if (detected.travelMonth) setTravelMonth(detected.travelMonth);
+    if (detected.travelerCount) {
+      setTravelerCount(detected.travelerCount);
+      if (detected.travelers) {
+        setTravelers(detected.travelers);
+        parserOwnedRef.current.travelers = true;
+      } else {
+        setTravelers(detected.travelerCount === 1 ? 'solo' : 'group');
+        parserOwnedRef.current.travelers = true;
+      }
+    } else if (detected.travelers) {
+      setTravelers(detected.travelers);
+      parserOwnedRef.current.travelers = true;
+    } else if (parserOwnedRef.current.travelers) {
+      setTravelers(Number(travelerCount) === 1 ? 'solo' : 'group');
+      parserOwnedRef.current.travelers = false;
+    }
+    if (detected.currency) {
+      setCurrency(detected.currency);
+      parserOwnedRef.current.currency = true;
+    }
+    if (detected.maxBudget) {
+      setMaxBudget(detected.maxBudget.toString());
+      parserOwnedRef.current.maxBudget = true;
+    } else if (parserOwnedRef.current.maxBudget) {
+      setMaxBudget('');
+      parserOwnedRef.current.maxBudget = false;
+    }
+    if (detected.budget) {
+      setBudget(detected.budget);
+      parserOwnedRef.current.budget = true;
+    } else if (parserOwnedRef.current.budget) {
+      setBudget('moderate');
+      parserOwnedRef.current.budget = false;
+    }
+
+    if (detected.dateMode) {
+      setDateMode(detected.dateMode);
+      setStartDate(detected.dateMode === 'exact' ? (detected.startDate || '') : '');
+      setEndDate(detected.dateMode === 'exact' ? (detected.endDate || '') : '');
+      setTravelMonth(detected.dateMode === 'month' ? (detected.travelMonth || '') : '');
+      parserOwnedRef.current.dateMode = true;
+    } else if (parserOwnedRef.current.dateMode) {
+      setDateMode('undecided');
+      setStartDate('');
+      setEndDate('');
+      setTravelMonth('');
+      parserOwnedRef.current.dateMode = false;
+    }
+
     if (detected.interests) {
       setInterests((prev) => Array.from(new Set([...prev, ...detected.interests])));
     }
@@ -241,8 +360,60 @@ const TripPlanner = () => {
   // Generate Trip Plan (Dual-Budget Engine)
   const handleGenerateTrip = async (e) => {
     e.preventDefault();
+    if (travelers === 'solo' && Number(travelerCount) !== 1) {
+      setError('Solo traveler type requires exactly 1 traveler. Select Group, Couple, Family, or Friends.');
+      return;
+    }
+    if (travelers === 'couple' && Number(travelerCount) !== 2) {
+      setError('Couple traveler type requires exactly 2 travelers.');
+      return;
+    }
     if (!destination.trim()) {
       setError('Please enter a destination');
+      return;
+    }
+    if (source.trim() && source.trim().toLowerCase() === destination.trim().toLowerCase()) {
+      setError('Origin (Traveling From) and destination (Traveling To) cannot be the same location.');
+      return;
+    }
+    if (parsedMeta.transportConflict) {
+      setError(parsedMeta.transportConflict);
+      return;
+    }
+    if (parsedMeta.travelerConflict) {
+      setError(parsedMeta.travelerConflict);
+      return;
+    }
+    if (parsedMeta.dateError) {
+      setError(parsedMeta.dateError);
+      return;
+    }
+    if (parsedMeta.durationConflict) {
+      setError(parsedMeta.durationConflict);
+      return;
+    }
+    if (parsedMeta.unsupportedCurrency) {
+      setError('Only INR (₹) and USD ($) are supported currencies.');
+      return;
+    }
+    if (dateMode === 'exact') {
+      if (!startDate || !endDate) {
+        setError('Please select both a start date and an end date, or switch to Approximate Month / Dates Undecided.');
+        return;
+      }
+      const s = new Date(startDate);
+      const ed = new Date(endDate);
+      if (ed < s) {
+        setError('End date cannot precede start date.');
+        return;
+      }
+      const inclusive = Math.round((ed - s) / 86400000) + 1;
+      if (inclusive !== Number(duration)) {
+        setError(`Selected date range (${inclusive} days) conflicts with trip duration (${duration} days). Please align them before generating.`);
+        return;
+      }
+    } else if (dateMode === 'month' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(travelMonth || '').trim())) {
+      setError('Please select a valid approximate travel month (YYYY-MM).');
       return;
     }
 
@@ -253,6 +424,7 @@ const TripPlanner = () => {
     try {
       const response = await generateTripAPI(
         {
+          source: source.trim() || undefined,
           destination: destination.trim(),
           duration: Number(duration),
           budget,
@@ -264,7 +436,10 @@ const TripPlanner = () => {
           dateMode,
           startDate: dateMode === 'exact' ? startDate : undefined,
           endDate: dateMode === 'exact' ? endDate : undefined,
-          travelMonth: dateMode === 'month' ? travelMonth : undefined
+          travelMonth: dateMode === 'month' ? travelMonth : undefined,
+          transportPreference,
+          journeyType,
+          includeIntercityInBudget
         },
         token
       );
@@ -305,6 +480,10 @@ const TripPlanner = () => {
 
       const payloadToSave = {
         ...currentPlan,
+        source: dualPlanData.source ?? (source.trim() || null),
+        transportPreference: dualPlanData.transportPreference || transportPreference,
+        journeyType: dualPlanData.journeyType || journeyType,
+        includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget,
         planType: selectedPlanType,
         budget: currentPlan.budget || budget,
         country: dualPlanData.country || currentPlan.country || 'India',
@@ -396,7 +575,11 @@ const TripPlanner = () => {
           budget: targetPlan.budget || budget,
           currency: currCode,
           maxBudget: dualPlanData.maxBudget ?? null,
-          planType: targetPlanType
+          planType: targetPlanType,
+          source: dualPlanData.source ?? (source.trim() || null),
+          transportPreference: dualPlanData.transportPreference || transportPreference,
+          journeyType: dualPlanData.journeyType || journeyType,
+          includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget
         },
         token,
         { signal: controller.signal }
@@ -590,14 +773,15 @@ const TripPlanner = () => {
         <div className="navbar-container">
           <div 
             className="logo-container" 
-            style={{ margin: 0, cursor: 'pointer' }}
+            style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.6rem', background: 'none', WebkitTextFillColor: 'initial' }}
             onClick={() => navigate('/dashboard')}
           >
-            <Compass size={28} color="#FF6B00" />
-            <span>TravelAI</span>
-            <span className="logo-accent-dots" title="Bharat Edition">
-              <span className="logo-dot saffron"></span>
-              <span className="logo-dot emerald"></span>
+            <span className="logo-badge">
+              <Compass size={20} color="#FFFFFF" />
+            </span>
+            <span className="logo-wordmark">
+              <span className="logo-wordmark-travel">Travel</span>
+              <span className="logo-wordmark-ai">AI</span>
             </span>
           </div>
 
@@ -656,7 +840,7 @@ const TripPlanner = () => {
         {isGenerating && (
           <div className="generating-card">
             <div className="pulsing-icon">
-              <Sparkles size={56} color="#FF6B00" />
+              <Sparkles size={56} color="#244D3E" />
             </div>
             <h2 className="welcome-title" style={{ fontSize: '1.9rem', marginBottom: '0.5rem' }}>
               Crafting AI Plans for {destination}...
@@ -712,7 +896,7 @@ const TripPlanner = () => {
               <div className="ai-prompt-container">
                 <div className="ai-prompt-header">
                   <span className="ai-prompt-title">
-                    <Zap size={16} color="#FF8A3D" />
+                    <Zap size={16} color="#244D3E" />
                     Describe your dream trip in your own words (Optional)
                   </span>
                   <span style={{ fontSize: '0.75rem', color: '#94A3B8' }}>
@@ -732,8 +916,17 @@ const TripPlanner = () => {
                 {Object.keys(parsedMeta).length > 0 && (
                   <div className="ai-parsed-feedback">
                     <span style={{ fontSize: '0.75rem', color: '#94A3B8', fontWeight: 600 }}>Parsed:</span>
+                    {parsedMeta.source && (
+                      <span className="parsed-chip">🛫 From: {parsedMeta.source}</span>
+                    )}
                     {parsedMeta.destination && (
-                      <span className="parsed-chip">📍 {parsedMeta.destination}</span>
+                      <span className="parsed-chip">📍 To: {parsedMeta.destination}</span>
+                    )}
+                    {parsedMeta.transportPreference && (
+                      <span className="parsed-chip">🚄 Mode: {parsedMeta.transportPreference.replace('_', ' ')}</span>
+                    )}
+                    {parsedMeta.journeyType && (
+                      <span className="parsed-chip">{parsedMeta.journeyType === 'one_way' ? '→ One Way' : '⇄ Round Trip'}</span>
                     )}
                     {parsedMeta.duration && (
                       <span className="parsed-chip">🗓️ {parsedMeta.duration} Days</span>
@@ -742,28 +935,72 @@ const TripPlanner = () => {
                       <span className="parsed-chip">👥 {parsedMeta.travelerCount} Travelers</span>
                     )}
                     {parsedMeta.maxBudget && (
-                      <span className="parsed-chip">💰 Max ₹{parsedMeta.maxBudget.toLocaleString('en-IN')}</span>
+                      <span className="parsed-chip">
+                        Max {formatCurrency(parsedMeta.maxBudget, parsedMeta.currency || currency)}
+                        {parsedMeta.budgetIsApproximate ? ' (approx)' : ''}
+                      </span>
+                    )}
+                    {parsedMeta.dateMode === 'exact' && parsedMeta.startDate && (
+                      <span className="parsed-chip">
+                        {parsedMeta.startDate}{parsedMeta.endDate && parsedMeta.endDate !== parsedMeta.startDate ? ` → ${parsedMeta.endDate}` : ''}
+                      </span>
+                    )}
+                    {parsedMeta.dateMode === 'month' && parsedMeta.travelMonth && (
+                      <span className="parsed-chip">Month: {parsedMeta.travelMonth}</span>
+                    )}
+                    {parsedMeta.budgetInterpretation && (
+                      <span className="parsed-chip">{parsedMeta.budgetInterpretation}</span>
+                    )}
+                    {(parsedMeta.transportConflict || parsedMeta.travelerConflict || parsedMeta.dateError || parsedMeta.durationConflict || parsedMeta.travelerAmbiguityNote || parsedMeta.unsupportedCurrency) && (
+                      <span className="parsed-chip" style={{ background: '#FEF2F2', color: '#B42318', borderColor: '#FECACA' }}>
+                        {parsedMeta.transportConflict || parsedMeta.travelerConflict || parsedMeta.dateError || parsedMeta.durationConflict || parsedMeta.travelerAmbiguityNote || 'Only INR and USD are supported.'}
+                      </span>
                     )}
                   </div>
                 )}
               </div>
 
               <form onSubmit={handleGenerateTrip}>
-                {/* Destination Input & Quick-Pills */}
+                {/* Source & Destination Inputs */}
                 <div className="form-group">
-                  <label className="form-label" htmlFor="destination-input">
-                    Where would you like to travel?
-                  </label>
-                  <div className="input-container">
-                    <input
-                      id="destination-input"
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g. Goa, Manali, Kerala, Jaipur, Ladakh, Varanasi, Tokyo..."
-                      value={destination}
-                      onChange={(e) => setDestination(e.target.value)}
-                      required
-                    />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                    <div>
+                      <label className="form-label" htmlFor="source-input">
+                        Traveling From (Optional)
+                      </label>
+                      <div className="input-container">
+                        <input
+                          id="source-input"
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. Mumbai, Delhi, Bengaluru..."
+                          value={source}
+                          onChange={(e) => {
+                            setSource(e.target.value);
+                            parserOwnedRef.current.source = false;
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="form-label" htmlFor="destination-input">
+                        Traveling To
+                      </label>
+                      <div className="input-container">
+                        <input
+                          id="destination-input"
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. Goa, Manali, Kerala, Jaipur, Tokyo..."
+                          value={destination}
+                          onChange={(e) => {
+                            setDestination(e.target.value);
+                            parserOwnedRef.current.destination = false;
+                          }}
+                          required
+                        />
+                      </div>
+                    </div>
                   </div>
                   <div className="quick-pills-row">
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', alignSelf: 'center', fontWeight: 600 }}>
@@ -774,12 +1011,117 @@ const TripPlanner = () => {
                         type="button"
                         key={city}
                         className={`quick-pill ${destination.toLowerCase().includes(city.toLowerCase()) ? 'active' : ''}`}
-                        onClick={() => setDestination(city)}
+                        onClick={() => {
+                          setDestination(city);
+                          parserOwnedRef.current.destination = false;
+                        }}
                       >
                         {city}
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Intercity Journey & Transport Configuration */}
+                <div className="form-group" style={{ marginTop: '1.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.65rem' }}>
+                    <label className="form-label" style={{ margin: 0 }}>
+                      Intercity Transport Preference &amp; Journey Type
+                    </label>
+                    <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                      {[
+                        { id: 'round_trip', label: 'Round Trip', Icon: ArrowLeftRight },
+                        { id: 'one_way', label: 'One Way', Icon: ArrowRight }
+                      ].map(({ id, label, Icon }) => (
+                        <button
+                          type="button"
+                          key={id}
+                          id={`journey-type-${id}`}
+                          className={`btn ${journeyType === id ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ width: 'auto', padding: '0.35rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                          onClick={() => {
+                            setJourneyType(id);
+                            parserOwnedRef.current.journeyType = false;
+                          }}
+                        >
+                          <Icon size={13} />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.6rem' }}>
+                    {[
+                      { id: 'recommend', label: 'Recommend', Icon: Sparkles },
+                      { id: 'flight', label: 'Flight', Icon: Plane },
+                      { id: 'train', label: 'Train', Icon: Train },
+                      { id: 'bus', label: 'Bus', Icon: Bus },
+                      { id: 'car', label: 'Car / Drive', Icon: Car },
+                      { id: 'self_arranged', label: 'Self-Arranged', Icon: Briefcase }
+                    ].map(({ id, label, Icon }) => (
+                      <button
+                        type="button"
+                        key={id}
+                        id={`transport-opt-${id}`}
+                        className={`option-btn ${transportPreference === id ? 'selected' : ''}`}
+                        style={{ padding: '0.65rem 0.75rem', display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                        onClick={() => {
+                          setTransportPreference(id);
+                          parserOwnedRef.current.transportPreference = false;
+                        }}
+                      >
+                        <Icon size={15} />
+                        <span className="option-title" style={{ fontSize: '0.82rem', margin: 0 }}>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <label
+                    htmlFor="include-intercity-checkbox"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      marginTop: '0.75rem',
+                      fontSize: '0.85rem',
+                      color: '#334155',
+                      cursor: 'pointer',
+                      fontWeight: 500
+                    }}
+                  >
+                    <input
+                      id="include-intercity-checkbox"
+                      type="checkbox"
+                      checked={includeIntercityInBudget}
+                      onChange={(e) => setIncludeIntercityInBudget(e.target.checked)}
+                      style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+                    />
+                    <span>Include intercity expenses in total budget</span>
+                  </label>
+
+                  {(includeIntercityInBudget || transportPreference === 'self_arranged') && (
+                    <div
+                      id="intercity-budget-notice"
+                      style={{
+                        marginTop: '0.6rem',
+                        padding: '0.65rem 0.85rem',
+                        borderRadius: '10px',
+                        background: '#FFFBEB',
+                        border: '1px solid #FDE68A',
+                        color: '#92400E',
+                        fontSize: '0.82rem',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '0.5rem'
+                      }}
+                    >
+                      <Info size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <span>
+                        Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Travel Dates Mode */}
@@ -1059,7 +1401,7 @@ const TripPlanner = () => {
         {/* State 3: Display Generated Itinerary */}
         {!isGenerating && dualPlanData?.infeasible && (
           <div className="glass-panel" id="infeasible-budget-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
-            <h2 style={{ color: '#FCA5A5', marginBottom: '0.75rem' }}>Budget Below Minimum Feasible Cost</h2>
+            <h2 style={{ color: 'var(--color-error)', marginBottom: '0.75rem' }}>Budget Below Minimum Feasible Cost</h2>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
               {dualPlanData.reason}
             </p>
@@ -1074,7 +1416,7 @@ const TripPlanner = () => {
               </div>
               <div className="cost-card">
                 <div className="cost-card-header">Required Additional Budget</div>
-                <div className="cost-card-val" style={{ color: '#FCA5A5' }}>{formatCurrency(dualPlanData.shortfall, dualPlanData.currency || currency)}</div>
+                <div className="cost-card-val" style={{ color: 'var(--color-error)' }}>{formatCurrency(dualPlanData.shortfall, dualPlanData.currency || currency)}</div>
               </div>
             </div>
             {Array.isArray(dualPlanData.adjustmentSuggestions) && dualPlanData.adjustmentSuggestions.length > 0 && (
@@ -1102,7 +1444,7 @@ const TripPlanner = () => {
 
         {!isGenerating && dualPlanData?.constructionFailed && (
           <div className="glass-panel" id="construction-failed-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
-            <h2 style={{ color: '#FDE68A', marginBottom: '0.75rem' }}>Unable to Construct Compliant Itinerary</h2>
+            <h2 style={{ color: 'var(--color-warning)', marginBottom: '0.75rem' }}>Unable to Construct Compliant Itinerary</h2>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
               {dualPlanData.reason || 'Could not construct an itinerary within your maximum budget despite optimization.'}
             </p>
@@ -1129,9 +1471,9 @@ const TripPlanner = () => {
                   dualPlanData.generationSource === 'groq-standard' ? 'badge-groq' :
                   dualPlanData.generationSource === 'ai-standard' ? 'badge-ai-standard' : 'badge-procedural'
                 }`}>
-                  {dualPlanData.generationSource === 'ai-grounded' ? '🌐 Live Web Grounded AI' :
-                   dualPlanData.generationSource === 'groq-standard' ? '⚡ Groq AI (GPT-OSS 120B)' :
-                   dualPlanData.generationSource === 'ai-standard' ? '🤖 Gemini 2.5 Flash' : '⚡ Verified Curated Engine'}
+                  {dualPlanData.generationSource === 'ai-grounded' ? 'AI-Generated Itinerary (Web Context)' :
+                   dualPlanData.generationSource === 'groq-standard' ? 'AI-Generated Itinerary (Groq GPT-OSS 120B)' :
+                   dualPlanData.generationSource === 'ai-standard' ? 'AI-Generated Itinerary' : 'Curated Fallback Itinerary'}
                 </span>
                 <span style={{ color: 'var(--text-secondary)' }}>
                   {dualPlanData.generationSource === 'ai-grounded' 
@@ -1153,7 +1495,7 @@ const TripPlanner = () => {
                 });
                 const statusColor =
                   activeStatus.tone === 'success' ? '#34D399' :
-                  activeStatus.tone === 'error' ? '#FCA5A5' :
+                  activeStatus.tone === 'error' ? 'var(--color-error)' :
                   activeStatus.tone === 'warning' ? '#FBBF24' : '#93C5FD';
                 return (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1403,17 +1745,27 @@ const TripPlanner = () => {
             {/* Hero Overview */}
             <div className="itinerary-hero">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
-                <h1 className="hero-title" style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>
-                  {currentPlan.destination}
-                </h1>
+                <div>
+                  <h1 className="hero-title" style={{ fontSize: '2.5rem', marginBottom: '0.35rem' }}>
+                    {dualPlanData?.source ? `${dualPlanData.source} → ${currentPlan.destination}` : currentPlan.destination}
+                  </h1>
+                </div>
                 <span className={`badge ${activePlanType === 'enhanced' ? 'badge-upgrade' : 'badge-strict'}`} style={{ fontSize: '0.85rem', padding: '0.35rem 0.9rem' }}>
                   {activePlanType === 'enhanced' ? '✨ Enhanced Travel Plan' : '🛡️ Primary Travel Plan'}
                 </span>
               </div>
 
               <div className="itinerary-badges">
+                {(dualPlanData?.transportPreference || currentPlan.transportPreference) && (
+                  <span className="hero-pill">
+                    <Navigation size={14} color="#0F766E" />
+                    <span style={{ textTransform: 'capitalize' }}>
+                      {(dualPlanData?.transportPreference || currentPlan.transportPreference).replace('_', ' ')} ({(dualPlanData?.journeyType || currentPlan.journeyType) === 'one_way' ? 'One Way' : 'Round Trip'})
+                    </span>
+                  </span>
+                )}
                 <span className="hero-pill">
-                  <Calendar size={14} color="#FF8A3D" />
+                  <Calendar size={14} color="#244D3E" />
                   <span>{currentPlan.duration} Days</span>
                 </span>
                 <span className="hero-pill">
@@ -1433,6 +1785,11 @@ const TripPlanner = () => {
 
               {currentPlan.summary && (
                 <p className="itinerary-summary">{currentPlan.summary}</p>
+              )}
+              {(dualPlanData?.includeIntercityInBudget || dualPlanData?.transportPreference === 'self_arranged') && (
+                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.85rem', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.82rem' }}>
+                  ℹ️ Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+                </div>
               )}
 
               {/* Estimated Budget Panel (Independently Validated) */}
@@ -1591,7 +1948,7 @@ const TripPlanner = () => {
 
                               {act.location && (
                                 <div className="activity-location">
-                                  <MapPin size={14} color="#FF8A3D" />
+                                  <MapPin size={14} color="#244D3E" />
                                   <span>{act.location}</span>
                                 </div>
                               )}
@@ -1600,7 +1957,7 @@ const TripPlanner = () => {
 
                               {act.tips && (
                                 <div className="activity-tip">
-                                  <Sparkles size={14} style={{ flexShrink: 0, marginTop: '2px', color: '#FF8A3D' }} />
+                                  <Sparkles size={14} style={{ flexShrink: 0, marginTop: '2px', color: '#244D3E' }} />
                                   <span><strong>Insider Tip:</strong> {act.tips}</span>
                                 </div>
                               )}

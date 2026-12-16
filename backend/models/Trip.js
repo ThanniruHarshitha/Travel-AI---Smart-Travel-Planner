@@ -83,6 +83,11 @@ const TripSchema = new mongoose.Schema({
     ref: 'User',
     required: true
   },
+  source: {
+    type: String,
+    trim: true,
+    default: null
+  },
   destination: {
     type: String,
     required: [true, 'Destination is required'],
@@ -91,6 +96,20 @@ const TripSchema = new mongoose.Schema({
   country: {
     type: String,
     default: 'India'
+  },
+  transportPreference: {
+    type: String,
+    enum: ['recommend', 'flight', 'train', 'bus', 'car', 'self_arranged', null],
+    default: null
+  },
+  journeyType: {
+    type: String,
+    enum: ['round_trip', 'one_way', null],
+    default: null
+  },
+  includeIntercityInBudget: {
+    type: Boolean,
+    default: false
   },
   coordinates: {
     lat: Number,

@@ -54,6 +54,48 @@ function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, dur
   return { dateMode: 'undecided', startDate: null, endDate: null, travelMonth: null, duration: durationNum };
 }
 
+const VALID_TRANSPORT_PREFERENCES = ['recommend', 'flight', 'train', 'bus', 'car', 'self_arranged'];
+const VALID_JOURNEY_TYPES = ['round_trip', 'one_way'];
+
+function validateJourneyParams({ source, destination, transportPreference, journeyType, includeIntercityInBudget }) {
+  let cleanSource = null;
+  if (source !== undefined && source !== null && source !== '') {
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      return { error: 'Origin / source location cannot be whitespace only' };
+    }
+    cleanSource = source.trim();
+  }
+
+  if (cleanSource && destination && cleanSource.toLowerCase() === String(destination).trim().toLowerCase()) {
+    return { error: 'Origin and destination cannot be the same location' };
+  }
+
+  let cleanTransport = 'recommend';
+  if (transportPreference !== undefined && transportPreference !== null && transportPreference !== '') {
+    const t = String(transportPreference).trim().toLowerCase();
+    if (!VALID_TRANSPORT_PREFERENCES.includes(t)) {
+      return { error: 'Invalid transportPreference; must be one of recommend, flight, train, bus, car, self_arranged' };
+    }
+    cleanTransport = t;
+  }
+
+  let cleanJourneyType = 'round_trip';
+  if (journeyType !== undefined && journeyType !== null && journeyType !== '') {
+    const j = String(journeyType).trim().toLowerCase();
+    if (!VALID_JOURNEY_TYPES.includes(j)) {
+      return { error: 'Invalid journeyType; must be round_trip or one_way' };
+    }
+    cleanJourneyType = j;
+  }
+
+  return {
+    source: cleanSource,
+    transportPreference: cleanTransport,
+    journeyType: cleanJourneyType,
+    includeIntercityInBudget: Boolean(includeIntercityInBudget)
+  };
+}
+
 /**
  * @desc    Generate AI itinerary plan
  * @route   POST /api/trips/generate
@@ -61,10 +103,38 @@ function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, dur
  */
 const generateTrip = async (req, res) => {
   try {
-    const { destination, duration, budget, travelers, travelerCount, interests, startDate, endDate, dateMode, travelMonth, currency, maxBudget } = req.body;
+    const {
+      source,
+      destination,
+      duration,
+      budget,
+      travelers,
+      travelerCount,
+      interests,
+      startDate,
+      endDate,
+      dateMode,
+      travelMonth,
+      currency,
+      maxBudget,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
+    } = req.body;
 
     if (!destination || !duration) {
       return res.status(400).json({ message: 'Destination and duration are required' });
+    }
+
+    const journeyCheck = validateJourneyParams({
+      source,
+      destination,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
+    });
+    if (journeyCheck.error) {
+      return res.status(400).json({ message: journeyCheck.error });
     }
 
     const dateCheck = validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip: true });
@@ -73,6 +143,7 @@ const generateTrip = async (req, res) => {
     }
 
     const tripPlan = await generateTripPlan({
+      source: journeyCheck.source,
       destination: destination.trim(),
       duration: dateCheck.duration,
       budget: budget || 'moderate',
@@ -84,13 +155,20 @@ const generateTrip = async (req, res) => {
       dateMode: dateCheck.dateMode,
       startDate: dateCheck.startDate,
       endDate: dateCheck.endDate,
-      travelMonth: dateCheck.travelMonth
+      travelMonth: dateCheck.travelMonth,
+      transportPreference: journeyCheck.transportPreference,
+      journeyType: journeyCheck.journeyType,
+      includeIntercityInBudget: journeyCheck.includeIntercityInBudget
     });
 
     tripPlan.dateMode = dateCheck.dateMode;
     tripPlan.startDate = dateCheck.startDate;
     tripPlan.endDate = dateCheck.endDate;
     tripPlan.travelMonth = dateCheck.travelMonth;
+    tripPlan.source = journeyCheck.source;
+    tripPlan.transportPreference = journeyCheck.transportPreference;
+    tripPlan.journeyType = journeyCheck.journeyType;
+    tripPlan.includeIntercityInBudget = journeyCheck.includeIntercityInBudget;
 
     res.status(200).json({
       success: true,
@@ -128,6 +206,11 @@ const refineTrip = async (req, res) => {
       weatherSnapshot: weatherSnapshot || null
     });
 
+    if (existingItinerary.source !== undefined) result.source = existingItinerary.source;
+    if (existingItinerary.transportPreference !== undefined) result.transportPreference = existingItinerary.transportPreference;
+    if (existingItinerary.journeyType !== undefined) result.journeyType = existingItinerary.journeyType;
+    if (existingItinerary.includeIntercityInBudget !== undefined) result.includeIntercityInBudget = existingItinerary.includeIntercityInBudget;
+
     res.status(200).json({
       success: true,
       data: result
@@ -149,6 +232,7 @@ const refineTrip = async (req, res) => {
 const saveTrip = async (req, res) => {
   try {
     const {
+      source,
       destination,
       country,
       duration,
@@ -170,11 +254,25 @@ const saveTrip = async (req, res) => {
       weatherSnapshot,
       packingChecklist,
       coordinates,
-      upgradeDetails
+      upgradeDetails,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
     } = req.body;
 
     if (!destination || !duration || !itinerary) {
       return res.status(400).json({ message: 'Destination, duration, and itinerary are required to save a trip' });
+    }
+
+    const journeyCheck = validateJourneyParams({
+      source,
+      destination,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
+    });
+    if (journeyCheck.error) {
+      return res.status(400).json({ message: journeyCheck.error });
     }
 
     const parsedDuration = parseInt(duration, 10);
@@ -210,8 +308,12 @@ const saveTrip = async (req, res) => {
 
     const trip = await Trip.create({
       user: req.user._id,
+      source: journeyCheck.source,
       destination: String(destination).trim(),
       country: country ? String(country).trim() : 'India',
+      transportPreference: journeyCheck.transportPreference,
+      journeyType: journeyCheck.journeyType,
+      includeIntercityInBudget: journeyCheck.includeIntercityInBudget,
       duration: parsedDuration,
       budget: effectiveTier,
       planType: effectivePlanType,
@@ -287,8 +389,29 @@ const updateTrip = async (req, res) => {
       travelerCount,
       budget,
       currency,
-      planType
+      planType,
+      source,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
     } = req.body;
+
+    if (source !== undefined || transportPreference !== undefined || journeyType !== undefined || includeIntercityInBudget !== undefined) {
+      const journeyCheck = validateJourneyParams({
+        source: source !== undefined ? source : trip.source,
+        destination: trip.destination,
+        transportPreference: transportPreference !== undefined ? transportPreference : trip.transportPreference,
+        journeyType: journeyType !== undefined ? journeyType : trip.journeyType,
+        includeIntercityInBudget: includeIntercityInBudget !== undefined ? includeIntercityInBudget : trip.includeIntercityInBudget
+      });
+      if (journeyCheck.error) {
+        return res.status(400).json({ message: journeyCheck.error });
+      }
+      if (source !== undefined) trip.source = journeyCheck.source;
+      if (transportPreference !== undefined) trip.transportPreference = journeyCheck.transportPreference;
+      if (journeyType !== undefined) trip.journeyType = journeyCheck.journeyType;
+      if (includeIntercityInBudget !== undefined) trip.includeIntercityInBudget = journeyCheck.includeIntercityInBudget;
+    }
 
     const hasBudgetAffectingChange =
       itinerary !== undefined ||
@@ -522,7 +645,11 @@ const recalculateBudget = async (req, res) => {
       budget,
       currency,
       maxBudget,
-      planType
+      planType,
+      source,
+      transportPreference,
+      journeyType,
+      includeIntercityInBudget
     } = req.body;
 
     if (!Array.isArray(itinerary) || itinerary.length === 0) {
@@ -594,7 +721,11 @@ const recalculateBudget = async (req, res) => {
         planType: effectivePlanType,
         budget: rawTier,
         currency: rawCurrency,
-        maxBudget: parsedMaxBudget
+        maxBudget: parsedMaxBudget,
+        ...(source !== undefined ? { source: source ? String(source).trim() : null } : {}),
+        ...(transportPreference !== undefined ? { transportPreference } : {}),
+        ...(journeyType !== undefined ? { journeyType } : {}),
+        ...(includeIntercityInBudget !== undefined ? { includeIntercityInBudget: Boolean(includeIntercityInBudget) } : {})
       }
     });
   } catch (error) {
