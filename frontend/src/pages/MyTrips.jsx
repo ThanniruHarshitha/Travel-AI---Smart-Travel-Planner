@@ -335,11 +335,6 @@ const MyTrips = () => {
               {selectedTrip.summary && (
                 <p className="itinerary-summary">{selectedTrip.summary}</p>
               )}
-              {(selectedTrip.includeIntercityInBudget || selectedTrip.transportPreference === 'self_arranged') && (
-                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.85rem', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.82rem' }}>
-                  ℹ️ Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
-                </div>
-              )}
 
               {/* Estimated Cost Breakdown */}
               {selectedTrip.estimatedCost && (
@@ -347,13 +342,16 @@ const MyTrips = () => {
                   estimatedCost={selectedTrip.estimatedCost}
                   maxBudget={selectedTrip.maxBudget ?? null}
                   planType={selectedTrip.planType || null}
+                  fallbackCurrency={getCurrencyCode(selectedTrip.estimatedCost)}
+                  hasSource={Boolean(selectedTrip.source)}
+                  includeIntercityInBudget={Boolean(selectedTrip.includeIntercityInBudget)}
                 />
               )}
 
               {/* Upgrade Details when Enhanced Plan was saved */}
               {selectedTrip.planType === 'enhanced' && selectedTrip.upgradeDetails && (
                 <div className="budget-notes-box" style={{ marginTop: '0.75rem' }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: '#FBBF24', marginBottom: '0.25rem' }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.84rem', color: '#92400E', marginBottom: '0.25rem' }}>
                     Enhanced Upgrade Summary
                   </div>
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>

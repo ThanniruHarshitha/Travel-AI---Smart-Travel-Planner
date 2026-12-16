@@ -121,6 +121,15 @@ function extractJourneyParams(text) {
     out.journeyType = 'round_trip';
   }
 
+  // Explicit budget scope phrases (never infer solely from mentioning a transport mode)
+  const hasIncludeScope = /\b(?:including|include|with)\s+(?:travel(?:\s+expenses?)?|intercity(?:\s+travel|\s+expenses?)?|flights?(?:\s+expenses?|\s+tickets?)?|train\s+(?:tickets?|expenses?)|bus\s+(?:tickets?|expenses?)|transportation(?:\s+from\s+source|\s+expenses?)?|journey(?:\s+expenses?)?)\b/i.test(text);
+  const hasExcludeScope = /\b(?:excluding|exclude|without)\s+(?:travel(?:\s+expenses?)?|intercity(?:\s+travel|\s+expenses?)?|flights?(?:\s+expenses?|\s+tickets?)?|train\s+(?:tickets?|expenses?)|bus\s+(?:tickets?|expenses?)|transportation(?:\s+from\s+source|\s+expenses?)?|journey(?:\s+expenses?)?)\b|\bdestination\s+expenses?\s+only\b|\btickets?\s+already\s+booked\b/i.test(text);
+  if (hasIncludeScope && !hasExcludeScope) {
+    out.includeIntercityInBudget = true;
+  } else if (hasExcludeScope && !hasIncludeScope) {
+    out.includeIntercityInBudget = false;
+  }
+
   return out;
 }
 
@@ -421,6 +430,9 @@ export function parseNaturalPrompt(text, { currentCurrency = 'INR', now = new Da
   if (journeyInfo.transportPreference) detected.transportPreference = journeyInfo.transportPreference;
   if (journeyInfo.transportConflict) detected.transportConflict = journeyInfo.transportConflict;
   if (journeyInfo.journeyType) detected.journeyType = journeyInfo.journeyType;
+  if (journeyInfo.includeIntercityInBudget !== undefined) {
+    detected.includeIntercityInBudget = journeyInfo.includeIntercityInBudget;
+  }
 
   const dest = journeyInfo.destination || extractDestination(text, journeyInfo.source || null);
   if (dest) detected.destination = dest;

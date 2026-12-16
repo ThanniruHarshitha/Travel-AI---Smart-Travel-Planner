@@ -1965,9 +1965,10 @@ a {
 }
 
 .badge-upgrade {
-  background: rgba(245, 158, 11, 0.15);
-  color: #FBBF24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FDE68A;
+  font-weight: 600;
 }
 
 .dual-tab-amount {
@@ -2008,7 +2009,7 @@ a {
 .upgrade-callout-header {
   font-size: 1.2rem;
   font-weight: 700;
-  color: #FFFFFF;
+  color: #0F172A;
   margin-bottom: 0.35rem;
   display: flex;
   align-items: center;
@@ -2026,8 +2027,9 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem 1rem;
-  font-size: 0.8rem;
-  color: var(--color-primary);
+  font-size: 0.82rem;
+  color: #0F766E;
+  font-weight: 500;
 }
 
 .upgrade-perk-item {

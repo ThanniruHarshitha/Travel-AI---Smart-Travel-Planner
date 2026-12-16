@@ -116,6 +116,11 @@ const TripPlanner = () => {
   const [transportPreference, setTransportPreference] = useState('recommend');
   const [journeyType, setJourneyType] = useState('round_trip');
   const [includeIntercityInBudget, setIncludeIntercityInBudget] = useState(false);
+  const [selfArrangedJourneyCost, setSelfArrangedJourneyCost] = useState('');
+  const [confirmPrepaidZeroJourney, setConfirmPrepaidZeroJourney] = useState(false);
+  const transportSwitchSeqRef = useRef(0);
+  const transportSwitchAbortRef = useRef(null);
+  const [isSwitchingTransport, setIsSwitchingTransport] = useState(false);
   const [duration, setDuration] = useState(3);
   const [budget, setBudget] = useState('moderate');
   const [travelers, setTravelers] = useState('solo');
@@ -188,6 +193,7 @@ const TripPlanner = () => {
     destination: false,
     transportPreference: false,
     journeyType: false,
+    includeIntercityInBudget: false,
     dateMode: false,
     maxBudget: false,
     currency: false,
@@ -214,6 +220,10 @@ const TripPlanner = () => {
       if (parserOwnedRef.current.journeyType) {
         setJourneyType('round_trip');
         parserOwnedRef.current.journeyType = false;
+      }
+      if (parserOwnedRef.current.includeIntercityInBudget) {
+        setIncludeIntercityInBudget(false);
+        parserOwnedRef.current.includeIntercityInBudget = false;
       }
       if (parserOwnedRef.current.dateMode) {
         setDateMode('undecided');
@@ -260,6 +270,13 @@ const TripPlanner = () => {
     } else if (parserOwnedRef.current.journeyType) {
       setJourneyType('round_trip');
       parserOwnedRef.current.journeyType = false;
+    }
+    if (detected.includeIntercityInBudget !== undefined) {
+      setIncludeIntercityInBudget(Boolean(detected.includeIntercityInBudget));
+      parserOwnedRef.current.includeIntercityInBudget = true;
+    } else if (parserOwnedRef.current.includeIntercityInBudget) {
+      setIncludeIntercityInBudget(false);
+      parserOwnedRef.current.includeIntercityInBudget = false;
     }
     if (detected.duration) setDuration(detected.duration);
     if (detected.travelerCount) {
@@ -440,7 +457,9 @@ const TripPlanner = () => {
           travelMonth: dateMode === 'month' ? travelMonth : undefined,
           transportPreference,
           journeyType,
-          includeIntercityInBudget
+          includeIntercityInBudget,
+          selfArrangedJourneyCost: (includeIntercityInBudget && transportPreference === 'self_arranged' && selfArrangedJourneyCost !== '') ? Number(selfArrangedJourneyCost) : undefined,
+          confirmPrepaidZeroJourney: (includeIntercityInBudget && transportPreference === 'self_arranged') ? confirmPrepaidZeroJourney : false
         },
         token
       );
@@ -468,7 +487,7 @@ const TripPlanner = () => {
 
   // Save Active Trip Plan with enriched attributes
   const handleSaveTrip = async () => {
-    if (!currentPlan || isSaved || isRecalculatingBudget) return;
+    if (!currentPlan || isSaved || isRecalculatingBudget || isSwitchingTransport || currentPlan.estimatedCost?.isBudgetValidated === false) return;
 
     setIsSaving(true);
     setError(null);
@@ -485,6 +504,8 @@ const TripPlanner = () => {
         transportPreference: dualPlanData.transportPreference || transportPreference,
         journeyType: dualPlanData.journeyType || journeyType,
         includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget,
+        selfArrangedJourneyCost: dualPlanData.selfArrangedJourneyCost ?? ((includeIntercityInBudget && transportPreference === 'self_arranged' && selfArrangedJourneyCost !== '') ? Number(selfArrangedJourneyCost) : null),
+        confirmPrepaidZeroJourney: dualPlanData.confirmPrepaidZeroJourney ?? confirmPrepaidZeroJourney,
         planType: selectedPlanType,
         budget: currentPlan.budget || budget,
         country: dualPlanData.country || currentPlan.country || 'India',
@@ -578,9 +599,14 @@ const TripPlanner = () => {
           maxBudget: dualPlanData.maxBudget ?? null,
           planType: targetPlanType,
           source: dualPlanData.source ?? (source.trim() || null),
+          destination: targetPlan.destination || dualPlanData.destination || destination.trim(),
           transportPreference: dualPlanData.transportPreference || transportPreference,
           journeyType: dualPlanData.journeyType || journeyType,
-          includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget
+          includeIntercityInBudget: dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget,
+          selfArrangedJourneyCost: dualPlanData.selfArrangedJourneyCost ?? null,
+          confirmPrepaidZeroJourney: dualPlanData.confirmPrepaidZeroJourney ?? false,
+          existingEffectiveChoices: targetPlan.estimatedCost?.effectiveChoices || null,
+          existingComponents: targetPlan.estimatedCost?.components || null
         },
         token,
         { signal: controller.signal }
@@ -929,6 +955,11 @@ const TripPlanner = () => {
                     {parsedMeta.journeyType && (
                       <span className="parsed-chip">{parsedMeta.journeyType === 'one_way' ? '→ One Way' : '⇄ Round Trip'}</span>
                     )}
+                    {parsedMeta.includeIntercityInBudget !== undefined && (
+                      <span className="parsed-chip">
+                        {parsedMeta.includeIntercityInBudget ? '💼 Scope: Complete Journey' : '📍 Scope: Destination Only'}
+                      </span>
+                    )}
                     {parsedMeta.duration && (
                       <span className="parsed-chip">🗓️ {parsedMeta.duration} Days</span>
                     )}
@@ -1095,11 +1126,48 @@ const TripPlanner = () => {
                       id="include-intercity-checkbox"
                       type="checkbox"
                       checked={includeIntercityInBudget}
-                      onChange={(e) => setIncludeIntercityInBudget(e.target.checked)}
+                      onChange={(e) => {
+                        setIncludeIntercityInBudget(e.target.checked);
+                        parserOwnedRef.current.includeIntercityInBudget = false;
+                      }}
                       style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
                     />
                     <span>Include intercity expenses in total budget</span>
                   </label>
+
+                  {includeIntercityInBudget && transportPreference === 'self_arranged' && (
+                    <div style={{ marginTop: '0.65rem', padding: '0.75rem', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #CBD5E1', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+                      <div>
+                        <label htmlFor="self-arranged-cost-input" style={{ display: 'block', fontSize: '0.76rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                          Self-Arranged Journey Cost ({currency})
+                        </label>
+                        <input
+                          id="self-arranged-cost-input"
+                          type="number"
+                          min="0"
+                          className="form-input"
+                          placeholder={`e.g. ${currency === 'USD' ? '150' : '3500'}`}
+                          value={confirmPrepaidZeroJourney ? '0' : selfArrangedJourneyCost}
+                          disabled={confirmPrepaidZeroJourney}
+                          onChange={(e) => setSelfArrangedJourneyCost(e.target.value)}
+                          style={{ maxWidth: '180px' }}
+                        />
+                      </div>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', color: '#334155', cursor: 'pointer', marginTop: '1rem' }}>
+                        <input
+                          id="confirm-prepaid-zero-checkbox"
+                          type="checkbox"
+                          checked={confirmPrepaidZeroJourney}
+                          onChange={(e) => {
+                            setConfirmPrepaidZeroJourney(e.target.checked);
+                            if (e.target.checked) setSelfArrangedJourneyCost('0');
+                          }}
+                          style={{ width: '15px', height: '15px', accentColor: '#0F766E' }}
+                        />
+                        <span>Prepaid / externally covered ({currency === 'USD' ? '$0' : '₹0'} additional cost)</span>
+                      </label>
+                    </div>
+                  )}
 
                   {(includeIntercityInBudget || transportPreference === 'self_arranged') && (
                     <div
@@ -1108,9 +1176,9 @@ const TripPlanner = () => {
                         marginTop: '0.6rem',
                         padding: '0.65rem 0.85rem',
                         borderRadius: '10px',
-                        background: '#FFFBEB',
-                        border: '1px solid #FDE68A',
-                        color: '#92400E',
+                        background: '#F0FDFA',
+                        border: '1px solid #CCFBF1',
+                        color: '#115E59',
                         fontSize: '0.82rem',
                         display: 'flex',
                         alignItems: 'flex-start',
@@ -1119,7 +1187,9 @@ const TripPlanner = () => {
                     >
                       <Info size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
                       <span>
-                        Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+                        {includeIntercityInBudget
+                          ? 'Complete journey budgeting enabled: the conservative upper intercity estimate will be reserved before allocating destination expenses.'
+                          : 'Self-arranged transportation selected: destination expenses will be budgeted separately.'}
                       </span>
                     </div>
                   )}
@@ -1399,8 +1469,8 @@ const TripPlanner = () => {
           </div>
         )}
 
-        {/* State 3: Display Generated Itinerary */}
-        {!isGenerating && dualPlanData?.infeasible && (
+        {/* State 3: Display Error / Infeasible Budget / Generated Itinerary */}
+        {!isGenerating && dualPlanData?.infeasible && (!dualPlanData.errorType || dualPlanData.errorType === 'budget_infeasible') && isValidFiniteNumber(dualPlanData.minimumFeasibleCost) && (
           <div className="glass-panel" id="infeasible-budget-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
             <h2 style={{ color: 'var(--color-error)', marginBottom: '0.75rem' }}>Budget Below Minimum Feasible Cost</h2>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
@@ -1442,6 +1512,56 @@ const TripPlanner = () => {
             </button>
           </div>
         )}
+
+        {!isGenerating && dualPlanData?.infeasible && !((!dualPlanData.errorType || dualPlanData.errorType === 'budget_infeasible') && isValidFiniteNumber(dualPlanData.minimumFeasibleCost)) && (() => {
+          const errorTitles = {
+            unresolved_source: 'Origin Location Could Not Be Resolved',
+            unresolved_destination: 'Destination Location Could Not Be Resolved',
+            ambiguous_location: 'Ambiguous Location Name',
+            unsupported_transport_mode: 'Unsupported Transportation Mode for Route',
+            temporary_provider_failure: 'Temporary Location Lookup Error',
+            transport_estimate_unavailable: 'Transportation Estimate Unavailable'
+          };
+          const title = errorTitles[dualPlanData.errorType] || 'Journey Validation Required';
+          return (
+            <div className="glass-panel" id="journey-error-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+              <h2 style={{ color: '#92400E', marginBottom: '0.75rem' }}>{title}</h2>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+                {dualPlanData.reason}
+              </p>
+              {Array.isArray(dualPlanData.candidates) && dualPlanData.candidates.length > 0 && (
+                <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.35rem' }}>Matching Locations Found:</div>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                    {dualPlanData.candidates.map((cand, idx) => (
+                      <li key={idx}>{[cand.name, cand.state, cand.country].filter(Boolean).join(', ')}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {Array.isArray(dualPlanData.adjustmentSuggestions) && dualPlanData.adjustmentSuggestions.length > 0 && (
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Suggested Next Steps</div>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'var(--text-secondary)' }}>
+                    {dualPlanData.adjustmentSuggestions.map((s, idx) => (
+                      <li key={idx}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setDualPlanData(null);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              >
+                Adjust Parameters
+              </button>
+            </div>
+          );
+        })()}
 
         {!isGenerating && dualPlanData?.constructionFailed && (
           <div className="glass-panel" id="construction-failed-panel" style={{ padding: '2rem', marginTop: '1.5rem', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
@@ -1571,7 +1691,7 @@ const TripPlanner = () => {
                 {/* Save Itinerary Button */}
                 <button
                   onClick={handleSaveTrip}
-                  disabled={isSaving || isSaved || isRecalculatingBudget}
+                  disabled={isSaving || isSaved || isRecalculatingBudget || isSwitchingTransport || currentPlan.estimatedCost?.isBudgetValidated === false}
                   className={`btn ${isSaved ? 'btn-secondary' : 'btn-primary'}`}
                   style={{ width: 'auto' }}
                   id="save-trip-btn"
@@ -1787,11 +1907,6 @@ const TripPlanner = () => {
               {currentPlan.summary && (
                 <p className="itinerary-summary">{currentPlan.summary}</p>
               )}
-              {(dualPlanData?.includeIntercityInBudget || dualPlanData?.transportPreference === 'self_arranged') && (
-                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.85rem', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.82rem' }}>
-                  ℹ️ Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
-                </div>
-              )}
 
               {/* Estimated Budget Panel (Independently Validated) */}
               {isRecalculatingBudget && (
@@ -1836,20 +1951,115 @@ const TripPlanner = () => {
                 startDate={dualPlanData.startDate || startDate}
                 endDate={dualPlanData.endDate || endDate}
                 includeIntercityInBudget={dualPlanData.includeIntercityInBudget ?? includeIntercityInBudget}
-                onSelectMode={(newMode, updatedEstimate) => {
+                onSelectMode={async (newMode, updatedEstimate) => {
                   setTransportPreference(newMode);
                   parserOwnedRef.current.transportPreference = false;
                   setIsSaved(false);
-                  setDualPlanData((prev) => {
-                    if (!prev) return prev;
-                    return {
-                      ...prev,
-                      transportPreference: newMode,
-                      transportEstimate: updatedEstimate || prev.transportEstimate,
-                      strictPlan: prev.strictPlan ? { ...prev.strictPlan, transportPreference: newMode } : prev.strictPlan,
-                      enhancedPlan: prev.enhancedPlan ? { ...prev.enhancedPlan, transportPreference: newMode } : prev.enhancedPlan
-                    };
-                  });
+
+                  const completeScope = Boolean(dualPlanData?.includeIntercityInBudget ?? includeIntercityInBudget);
+                  if (!completeScope) {
+                    setDualPlanData((prev) => {
+                      if (!prev) return prev;
+                      return {
+                        ...prev,
+                        transportPreference: newMode,
+                        transportEstimate: updatedEstimate || prev.transportEstimate,
+                        strictPlan: prev.strictPlan ? { ...prev.strictPlan, transportPreference: newMode } : prev.strictPlan,
+                        enhancedPlan: prev.enhancedPlan ? { ...prev.enhancedPlan, transportPreference: newMode } : prev.enhancedPlan
+                      };
+                    });
+                    return;
+                  }
+
+                  // Authoritative backend recalculation when complete journey budgeting is enabled (race-safe)
+                  if (transportSwitchAbortRef.current) {
+                    transportSwitchAbortRef.current.abort();
+                  }
+                  const controller = new AbortController();
+                  transportSwitchAbortRef.current = controller;
+                  const seq = ++transportSwitchSeqRef.current;
+                  setIsSwitchingTransport(true);
+
+                  const basePayload = {
+                    duration: dualPlanData.duration || duration || 3,
+                    travelerCount: dualPlanData.travelerCount || travelerCount || 1,
+                    currency: getCurrencyCode(currentPlan.estimatedCost, currency),
+                    maxBudget: dualPlanData.maxBudget ?? null,
+                    source: dualPlanData.source ?? (source.trim() || null),
+                    destination: currentPlan.destination || dualPlanData.destination || destination.trim(),
+                    transportPreference: newMode,
+                    journeyType: dualPlanData.journeyType || journeyType,
+                    includeIntercityInBudget: true,
+                    selfArrangedJourneyCost: dualPlanData.selfArrangedJourneyCost ?? null,
+                    confirmPrepaidZeroJourney: dualPlanData.confirmPrepaidZeroJourney ?? false
+                  };
+
+                  try {
+                    const strictResPromise = dualPlanData.strictPlan
+                      ? recalculateBudgetAPI(
+                          {
+                            ...basePayload,
+                            itinerary: dualPlanData.strictPlan.itinerary,
+                            budget: dualPlanData.strictPlan.budget || budget,
+                            planType: 'strict',
+                            existingEffectiveChoices: dualPlanData.strictPlan.estimatedCost?.effectiveChoices || null,
+                            existingComponents: dualPlanData.strictPlan.estimatedCost?.components || null
+                          },
+                          token,
+                          { signal: controller.signal }
+                        )
+                      : Promise.resolve(null);
+                    const enhancedResPromise = dualPlanData.enhancedPlan
+                      ? recalculateBudgetAPI(
+                          {
+                            ...basePayload,
+                            itinerary: dualPlanData.enhancedPlan.itinerary,
+                            budget: dualPlanData.enhancedPlan.budget || budget,
+                            planType: 'enhanced',
+                            existingEffectiveChoices: dualPlanData.enhancedPlan.estimatedCost?.effectiveChoices || null,
+                            existingComponents: dualPlanData.enhancedPlan.estimatedCost?.components || null
+                          },
+                          token,
+                          { signal: controller.signal }
+                        )
+                      : Promise.resolve(null);
+
+                    const [strictRes, enhancedRes] = await Promise.all([strictResPromise, enhancedResPromise]);
+                    if (seq !== transportSwitchSeqRef.current) return;
+
+                    setDualPlanData((prev) => {
+                      if (!prev) return prev;
+                      const nextStrict = prev.strictPlan
+                        ? { ...prev.strictPlan, transportPreference: newMode, estimatedCost: strictRes?.data?.estimatedCost || prev.strictPlan.estimatedCost }
+                        : prev.strictPlan;
+                      const nextEnhanced = prev.enhancedPlan
+                        ? { ...prev.enhancedPlan, transportPreference: newMode, estimatedCost: enhancedRes?.data?.estimatedCost || prev.enhancedPlan.estimatedCost }
+                        : prev.enhancedPlan;
+                      return {
+                        ...prev,
+                        transportPreference: newMode,
+                        transportEstimate: strictRes?.data?.transportEstimate || updatedEstimate || prev.transportEstimate,
+                        strictPlan: nextStrict,
+                        enhancedPlan: nextEnhanced,
+                        estimatedCost: nextStrict?.estimatedCost || prev.estimatedCost,
+                        upgradeDetails: computeUpgradeDetails(
+                          nextStrict?.estimatedCost,
+                          nextEnhanced?.estimatedCost,
+                          prev.maxBudget,
+                          prev.travelerCount || travelerCount || 1,
+                          prev.upgradeDetails?.perks
+                        )
+                      };
+                    });
+                  } catch (err) {
+                    if (err?.name !== 'AbortError') {
+                      setError(err.message || 'Failed to recalculate complete journey budget for the selected mode.');
+                    }
+                  } finally {
+                    if (seq === transportSwitchSeqRef.current) {
+                      setIsSwitchingTransport(false);
+                    }
+                  }
                 }}
                 token={token}
               />

@@ -111,6 +111,18 @@ const TripSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  selfArrangedJourneyCost: {
+    type: Number,
+    default: null
+  },
+  confirmPrepaidZeroJourney: {
+    type: Boolean,
+    default: false
+  },
+  transportEstimate: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   coordinates: {
     lat: Number,
     lng: Number
@@ -175,6 +187,45 @@ const TripSchema = new mongoose.Schema({
     currencySymbol: {
       type: String,
       default: '₹'
+    },
+    budgetScope: {
+      type: String,
+      enum: ['destination_only', 'complete_journey', null],
+      default: null
+    },
+    originalMaxBudget: {
+      type: Number,
+      default: null
+    },
+    reservedJourneyCost: {
+      type: Number,
+      default: null
+    },
+    availableDestinationBudget: {
+      type: Number,
+      default: null
+    },
+    destinationEstimatedMin: {
+      type: Number,
+      default: null
+    },
+    destinationEstimatedTotal: {
+      type: Number,
+      default: null
+    },
+    completeEstimatedMin: {
+      type: Number,
+      default: null
+    },
+    completeEstimatedTotal: {
+      type: Number,
+      default: null
+    },
+    journeyEstimateRange: {
+      min: { type: Number, default: null },
+      max: { type: Number, default: null },
+      reference: { type: Number, default: null },
+      basis: { type: String, default: null }
     },
     min: {
       type: Number,
@@ -258,7 +309,9 @@ const TripSchema = new mongoose.Schema({
       transport: { type: Number, default: null },
       activities: { type: Number, default: null },
       misc: { type: Number, default: null },
+      intercity: { type: Number, default: null },
       subtotal: { type: Number, default: null },
+      destinationTotal: { type: Number, default: null },
       total: { type: Number, default: null }
     },
     breakdown: {

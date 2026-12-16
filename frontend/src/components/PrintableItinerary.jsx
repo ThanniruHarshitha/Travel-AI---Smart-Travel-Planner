@@ -70,9 +70,9 @@ const PrintableItinerary = ({
       </div>
 
       {plan.summary && <p className="print-summary">{plan.summary}</p>}
-      {(plan.includeIntercityInBudget || plan.transportPreference === 'self_arranged') && (
+      {(plan.includeIntercityInBudget || plan.transportPreference === 'self_arranged') && ec.budgetScope !== 'complete_journey' && (
         <div className="print-budget-status" style={{ marginBottom: '0.75rem' }}>
-          <strong>Note:</strong> Intercity cost estimation is not yet available. Current itinerary estimates cover destination expenses only.
+          <strong>Note:</strong> Current itinerary estimates cover destination expenses only.
         </div>
       )}
 
@@ -80,17 +80,29 @@ const PrintableItinerary = ({
       <div className="print-section">
         <h2 className="print-section-title">Budget Summary &amp; Expense Breakdown</h2>
         <div className="print-budget-status">
+          <strong>Scope:</strong> {ec.budgetScope === 'complete_journey' ? 'Complete Journey (Intercity + Destination)' : 'Destination Expenses Only'} •{' '}
           <strong>Status:</strong> {statusInfo.title} — {statusInfo.message}
         </div>
         <div className="print-cost-grid">
           <div className="print-cost-box">
             <div className="print-cost-label">
-              {plan.source || plan.includeIntercityInBudget ? `Destination Estimated (${curr})` : `Total Estimated (${curr})`}
+              {ec.budgetScope === 'complete_journey'
+                ? `Complete Estimated Total (${curr})`
+                : (plan.source || plan.includeIntercityInBudget ? `Destination Estimated (${curr})` : `Total Estimated (${curr})`)}
             </div>
             <div className="print-cost-val">{formatCostRange(ec.min, ec.max, curr, 'Unavailable')}</div>
           </div>
+          {ec.budgetScope === 'complete_journey' && (
+            <div className="print-cost-box">
+              <div className="print-cost-label">Reserved Intercity Journey</div>
+              <div className="print-cost-val">
+                {formatCurrency(ec.reservedJourneyCost, curr)}
+                {ec.journeyEstimateRange && isValidFiniteNumber(ec.journeyEstimateRange.min) ? ` (Range: ${formatCostRange(ec.journeyEstimateRange.min, ec.journeyEstimateRange.max, curr)})` : ''}
+              </div>
+            </div>
+          )}
           <div className="print-cost-box">
-            <div className="print-cost-label">Per Person</div>
+            <div className="print-cost-label">{ec.budgetScope === 'complete_journey' ? 'Per Person (Complete)' : 'Per Person'}</div>
             <div className="print-cost-val">{formatCurrency(ec.perPerson, curr, 'Unavailable')}</div>
           </div>
           <div className="print-cost-box">
@@ -102,7 +114,7 @@ const PrintableItinerary = ({
             <div className="print-cost-val">{isValidFiniteNumber(comp.food) ? formatCurrency(comp.food, curr) : (bd.food || 'Unavailable')}</div>
           </div>
           <div className="print-cost-box">
-            <div className="print-cost-label">Transport</div>
+            <div className="print-cost-label">Local Transportation</div>
             <div className="print-cost-val">{isValidFiniteNumber(comp.transport) ? formatCurrency(comp.transport, curr) : (bd.transport || 'Unavailable')}</div>
           </div>
           <div className="print-cost-box">
@@ -116,12 +128,15 @@ const PrintableItinerary = ({
         </div>
         {(ec.preferredTier || ec.effectiveChoices || (isValidFiniteNumber(maxBudget) && maxBudget > 0)) && (
           <div style={{ marginTop: '0.6rem', fontSize: '0.82rem', lineHeight: 1.45 }}>
+            {ec.budgetScope === 'complete_journey' && isValidFiniteNumber(ec.availableDestinationBudget) && (
+              <div><strong>Remaining Destination Allocation:</strong> {formatCurrency(ec.availableDestinationBudget, curr)}</div>
+            )}
             {ec.preferredTier && (
               <div><strong>Preferred Tier:</strong> <span style={{ textTransform: 'capitalize' }}>{ec.preferredTier}</span></div>
             )}
             {ec.effectiveChoices && (ec.effectiveChoices.stay || ec.effectiveChoices.food || ec.effectiveChoices.transport) && (
               <div>
-                <strong>Effective Service Assumptions:</strong> Accommodation: {ec.effectiveChoices.stay} • Food: {ec.effectiveChoices.food} • Transport: {ec.effectiveChoices.transport}
+                <strong>Effective Service Assumptions:</strong> Accommodation: {ec.effectiveChoices.stay} • Food: {ec.effectiveChoices.food} • Local Transportation: {ec.effectiveChoices.transport}
               </div>
             )}
             {isValidFiniteNumber(maxBudget) && maxBudget > 0 && isValidFiniteNumber(ec.max) && (

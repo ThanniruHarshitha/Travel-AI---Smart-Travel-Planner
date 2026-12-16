@@ -2,8 +2,8 @@ const mongoose = require('mongoose');
 const Trip = require('../models/Trip');
 const { generateTripPlan, refineTripPlan } = require('../services/aiService');
 const { getDestinationWeather } = require('../services/weatherService');
-const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget } = require('../services/budgetService');
-const { estimateIntercityTransport } = require('../services/intercityTransportService');
+const { validateAndOptimizeBudget, calculateBudgetOnly, allocateAdaptiveBudget, buildAllocationFromEffectiveChoices, resolveJourneyBudgetContextAsync } = require('../services/budgetService');
+const { estimateIntercityTransportAsync } = require('../services/intercityTransportService');
 
 function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip = true }) {
   const mode =
@@ -120,7 +120,11 @@ const generateTrip = async (req, res) => {
       maxBudget,
       transportPreference,
       journeyType,
-      includeIntercityInBudget
+      includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney,
+      existingEffectiveChoices,
+      existingComponents
     } = req.body;
 
     if (!destination || !duration) {
@@ -159,7 +163,9 @@ const generateTrip = async (req, res) => {
       travelMonth: dateCheck.travelMonth,
       transportPreference: journeyCheck.transportPreference,
       journeyType: journeyCheck.journeyType,
-      includeIntercityInBudget: journeyCheck.includeIntercityInBudget
+      includeIntercityInBudget: journeyCheck.includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney
     });
 
     tripPlan.dateMode = dateCheck.dateMode;
@@ -167,18 +173,27 @@ const generateTrip = async (req, res) => {
     tripPlan.endDate = dateCheck.endDate;
     tripPlan.travelMonth = dateCheck.travelMonth;
     tripPlan.source = journeyCheck.source;
-    tripPlan.transportPreference = journeyCheck.transportPreference;
+    tripPlan.transportPreference = tripPlan.transportPreference || journeyCheck.transportPreference;
     tripPlan.journeyType = journeyCheck.journeyType;
     tripPlan.includeIntercityInBudget = journeyCheck.includeIntercityInBudget;
-    tripPlan.transportEstimate = estimateIntercityTransport({
-      source: journeyCheck.source,
-      destination: tripPlan.destination || destination.trim(),
-      travelerCount: tripPlan.travelerCount || (travelerCount ? parseInt(travelerCount, 10) : 1),
-      transportPreference: journeyCheck.transportPreference,
-      journeyType: journeyCheck.journeyType,
-      currency: tripPlan.currency || currency || 'INR',
-      destinationCoordinates: tripPlan.coordinates || null
-    });
+    if (selfArrangedJourneyCost !== undefined && selfArrangedJourneyCost !== null && selfArrangedJourneyCost !== '') {
+      const parsedSelf = Number(selfArrangedJourneyCost);
+      if (Number.isFinite(parsedSelf) && parsedSelf >= 0) tripPlan.selfArrangedJourneyCost = Math.round(parsedSelf);
+    }
+    tripPlan.confirmPrepaidZeroJourney = Boolean(confirmPrepaidZeroJourney);
+    if (!tripPlan.transportEstimate) {
+      tripPlan.transportEstimate = await estimateIntercityTransportAsync({
+        source: journeyCheck.source,
+        destination: tripPlan.destination || destination.trim(),
+        travelerCount: tripPlan.travelerCount || (travelerCount ? parseInt(travelerCount, 10) : 1),
+        transportPreference: tripPlan.transportPreference,
+        journeyType: journeyCheck.journeyType,
+        currency: tripPlan.currency || currency || 'INR',
+        destinationCoordinates: tripPlan.coordinates || null,
+        selfArrangedJourneyCost,
+        confirmPrepaidZeroJourney: Boolean(confirmPrepaidZeroJourney)
+      });
+    }
 
     res.status(200).json({
       success: true,
@@ -206,6 +221,23 @@ const refineTrip = async (req, res) => {
       return res.status(400).json({ message: 'Existing itinerary and refinement instruction are required' });
     }
 
+    const refineJourneyResolution = existingItinerary.includeIntercityInBudget
+      ? await resolveJourneyBudgetContextAsync({
+          source: existingItinerary.source || null,
+          destination: destination || existingItinerary.destination || 'Goa',
+          travelerCount: existingItinerary.travelerCount || 1,
+          duration: existingItinerary.duration || (Array.isArray(existingItinerary.itinerary) ? existingItinerary.itinerary.length : 3),
+          preferredTier: existingItinerary.budget || 'moderate',
+          currency: currency || existingItinerary.estimatedCost?.currency || 'INR',
+          maxBudget: maxBudget ? parseFloat(maxBudget) : existingItinerary.maxBudget,
+          transportPreference: existingItinerary.transportPreference || 'recommend',
+          journeyType: existingItinerary.journeyType || 'round_trip',
+          includeIntercityInBudget: true,
+          selfArrangedJourneyCost: existingItinerary.selfArrangedJourneyCost,
+          confirmPrepaidZeroJourney: Boolean(existingItinerary.confirmPrepaidZeroJourney)
+        })
+      : null;
+
     const result = await refineTripPlan({
       existingItinerary,
       instruction,
@@ -213,13 +245,17 @@ const refineTrip = async (req, res) => {
       currency: currency || 'INR',
       maxBudget: maxBudget ? parseFloat(maxBudget) : null,
       existingChecklist: existingChecklist || null,
-      weatherSnapshot: weatherSnapshot || null
+      weatherSnapshot: weatherSnapshot || null,
+      journeyContext: refineJourneyResolution?.journeyContext || null
     });
 
     if (existingItinerary.source !== undefined) result.source = existingItinerary.source;
     if (existingItinerary.transportPreference !== undefined) result.transportPreference = existingItinerary.transportPreference;
     if (existingItinerary.journeyType !== undefined) result.journeyType = existingItinerary.journeyType;
     if (existingItinerary.includeIntercityInBudget !== undefined) result.includeIntercityInBudget = existingItinerary.includeIntercityInBudget;
+    if (existingItinerary.selfArrangedJourneyCost !== undefined) result.selfArrangedJourneyCost = existingItinerary.selfArrangedJourneyCost;
+    if (existingItinerary.confirmPrepaidZeroJourney !== undefined) result.confirmPrepaidZeroJourney = existingItinerary.confirmPrepaidZeroJourney;
+    if (refineJourneyResolution?.transportEstimate) result.transportEstimate = refineJourneyResolution.transportEstimate;
 
     res.status(200).json({
       success: true,
@@ -267,7 +303,11 @@ const saveTrip = async (req, res) => {
       upgradeDetails,
       transportPreference,
       journeyType,
-      includeIntercityInBudget
+      includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney,
+      existingEffectiveChoices,
+      existingComponents
     } = req.body;
 
     if (!destination || !duration || !itinerary) {
@@ -294,8 +334,27 @@ const saveTrip = async (req, res) => {
     const effectivePlanType = planType === 'strict' || planType === 'enhanced' ? planType : null;
     const effectiveCurrency = (currency || estimatedCost?.currency) === 'USD' ? 'USD' : 'INR';
 
-    // Server-side deterministic calculation-only check (preserves manually edited activity prices)
-    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : parsedMaxBudget;
+    const saveJourneyResolution = await resolveJourneyBudgetContextAsync({
+      source: journeyCheck.source,
+      destination: String(destination).trim(),
+      travelerCount: parsedTravelerCount,
+      duration: parsedDuration,
+      preferredTier: effectiveTier,
+      currency: effectiveCurrency,
+      maxBudget: parsedMaxBudget,
+      transportPreference: journeyCheck.transportPreference,
+      journeyType: journeyCheck.journeyType,
+      includeIntercityInBudget: journeyCheck.includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney: Boolean(confirmPrepaidZeroJourney),
+      destinationCoordinates: coordinates || null
+    });
+
+    if (journeyCheck.includeIntercityInBudget && saveJourneyResolution.journeyValidationFailed) {
+      return res.status(400).json({ message: saveJourneyResolution.reason });
+    }
+
+    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : saveJourneyResolution.availableDestinationBudget;
     const allocation = effectiveMaxForCalc
       ? allocateAdaptiveBudget({
           preferredTier: effectiveTier,
@@ -313,7 +372,8 @@ const saveTrip = async (req, res) => {
       travelerCount: parsedTravelerCount,
       duration: parsedDuration,
       currency: effectiveCurrency,
-      allocation
+      allocation,
+      journeyContext: saveJourneyResolution.journeyContext
     });
 
     const trip = await Trip.create({
@@ -321,9 +381,14 @@ const saveTrip = async (req, res) => {
       source: journeyCheck.source,
       destination: String(destination).trim(),
       country: country ? String(country).trim() : 'India',
-      transportPreference: journeyCheck.transportPreference,
+      transportPreference: saveJourneyResolution.selectedTransportMode || journeyCheck.transportPreference,
       journeyType: journeyCheck.journeyType,
       includeIntercityInBudget: journeyCheck.includeIntercityInBudget,
+      selfArrangedJourneyCost: (selfArrangedJourneyCost !== undefined && selfArrangedJourneyCost !== null && selfArrangedJourneyCost !== '' && Number.isFinite(Number(selfArrangedJourneyCost)))
+        ? Math.round(Number(selfArrangedJourneyCost))
+        : null,
+      confirmPrepaidZeroJourney: Boolean(confirmPrepaidZeroJourney),
+      transportEstimate: saveJourneyResolution.transportEstimate,
       duration: parsedDuration,
       budget: effectiveTier,
       planType: effectivePlanType,
@@ -401,9 +466,14 @@ const updateTrip = async (req, res) => {
       currency,
       planType,
       source,
+      destination,
       transportPreference,
       journeyType,
-      includeIntercityInBudget
+      includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney,
+      existingEffectiveChoices,
+      existingComponents
     } = req.body;
 
     if (source !== undefined || transportPreference !== undefined || journeyType !== undefined || includeIntercityInBudget !== undefined) {
@@ -430,7 +500,13 @@ const updateTrip = async (req, res) => {
       travelerCount !== undefined ||
       budget !== undefined ||
       currency !== undefined ||
-      planType !== undefined;
+      planType !== undefined ||
+      source !== undefined ||
+      transportPreference !== undefined ||
+      journeyType !== undefined ||
+      includeIntercityInBudget !== undefined ||
+      selfArrangedJourneyCost !== undefined ||
+      confirmPrepaidZeroJourney !== undefined;
 
     if (estimatedCost !== undefined && !hasBudgetAffectingChange) {
       return res.status(400).json({
@@ -482,8 +558,36 @@ const updateTrip = async (req, res) => {
       ? (currency === 'USD' ? 'USD' : 'INR')
       : (trip.estimatedCost?.currency || 'INR');
 
+    if (selfArrangedJourneyCost !== undefined) {
+      const parsedSelf = selfArrangedJourneyCost !== null && selfArrangedJourneyCost !== '' ? Number(selfArrangedJourneyCost) : null;
+      trip.selfArrangedJourneyCost = Number.isFinite(parsedSelf) && parsedSelf >= 0 ? Math.round(parsedSelf) : null;
+    }
+    if (confirmPrepaidZeroJourney !== undefined) {
+      trip.confirmPrepaidZeroJourney = Boolean(confirmPrepaidZeroJourney);
+    }
+
     if (hasBudgetAffectingChange) {
-      const effectiveMaxForCalc = trip.planType === 'enhanced' ? null : trip.maxBudget;
+      const updateJourneyResolution = await resolveJourneyBudgetContextAsync({
+        source: trip.source || null,
+        destination: trip.destination,
+        travelerCount: trip.travelerCount || 1,
+        duration: trip.duration || 3,
+        preferredTier: trip.budget || 'moderate',
+        currency: effectiveCurrency,
+        maxBudget: trip.maxBudget,
+        transportPreference: trip.transportPreference || 'recommend',
+        journeyType: trip.journeyType || 'round_trip',
+        includeIntercityInBudget: Boolean(trip.includeIntercityInBudget),
+        selfArrangedJourneyCost: trip.selfArrangedJourneyCost,
+        confirmPrepaidZeroJourney: Boolean(trip.confirmPrepaidZeroJourney),
+        destinationCoordinates: trip.coordinates || null
+      });
+
+      if (Boolean(trip.includeIntercityInBudget) && updateJourneyResolution.journeyValidationFailed) {
+        return res.status(400).json({ message: updateJourneyResolution.reason });
+      }
+
+      const effectiveMaxForCalc = trip.planType === 'enhanced' ? null : updateJourneyResolution.availableDestinationBudget;
       const allocation = effectiveMaxForCalc
         ? allocateAdaptiveBudget({
             preferredTier: trip.budget || 'moderate',
@@ -494,6 +598,7 @@ const updateTrip = async (req, res) => {
           })
         : null;
 
+      trip.transportEstimate = updateJourneyResolution.transportEstimate;
       trip.estimatedCost = calculateBudgetOnly({
         plan: { itinerary: trip.itinerary },
         tier: trip.budget || 'moderate',
@@ -501,7 +606,8 @@ const updateTrip = async (req, res) => {
         travelerCount: trip.travelerCount || 1,
         duration: trip.duration || 3,
         currency: effectiveCurrency,
-        allocation
+        allocation,
+        journeyContext: updateJourneyResolution.journeyContext
       });
     }
 
@@ -657,9 +763,14 @@ const recalculateBudget = async (req, res) => {
       maxBudget,
       planType,
       source,
+      destination,
       transportPreference,
       journeyType,
-      includeIntercityInBudget
+      includeIntercityInBudget,
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney,
+      existingEffectiveChoices,
+      existingComponents
     } = req.body;
 
     if (!Array.isArray(itinerary) || itinerary.length === 0) {
@@ -703,8 +814,31 @@ const recalculateBudget = async (req, res) => {
       parsedMaxBudget = num;
     }
 
-    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : parsedMaxBudget;
-    const allocation = effectiveMaxForCalc
+    const recalcJourneyResolution = await resolveJourneyBudgetContextAsync({
+      source: source ? String(source).trim() : null,
+      destination: destination ? String(destination).trim() : '',
+      travelerCount: parsedTravelerCount,
+      duration: parsedDuration,
+      preferredTier: rawTier,
+      currency: rawCurrency,
+      maxBudget: parsedMaxBudget,
+      transportPreference: transportPreference || 'recommend',
+      journeyType: journeyType || 'round_trip',
+      includeIntercityInBudget: Boolean(includeIntercityInBudget),
+      selfArrangedJourneyCost,
+      confirmPrepaidZeroJourney: Boolean(confirmPrepaidZeroJourney)
+    });
+
+    if (Boolean(includeIntercityInBudget) && recalcJourneyResolution.journeyValidationFailed) {
+      return res.status(400).json({ message: recalcJourneyResolution.reason });
+    }
+
+    const preservedAllocation = existingEffectiveChoices
+      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, rawCurrency, existingComponents, parsedTravelerCount, parsedDuration)
+      : null;
+
+    const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : recalcJourneyResolution.availableDestinationBudget;
+    const allocation = preservedAllocation || (effectiveMaxForCalc
       ? allocateAdaptiveBudget({
           preferredTier: rawTier,
           maxBudget: effectiveMaxForCalc,
@@ -712,7 +846,7 @@ const recalculateBudget = async (req, res) => {
           duration: parsedDuration,
           currency: rawCurrency
         })
-      : null;
+      : null);
 
     const recalculatedCost = calculateBudgetOnly({
       plan: { itinerary },
@@ -721,7 +855,8 @@ const recalculateBudget = async (req, res) => {
       travelerCount: parsedTravelerCount,
       duration: parsedDuration,
       currency: rawCurrency,
-      allocation
+      allocation,
+      journeyContext: recalcJourneyResolution.journeyContext
     });
 
     res.status(200).json({
@@ -732,8 +867,9 @@ const recalculateBudget = async (req, res) => {
         budget: rawTier,
         currency: rawCurrency,
         maxBudget: parsedMaxBudget,
+        transportEstimate: recalcJourneyResolution.transportEstimate,
         ...(source !== undefined ? { source: source ? String(source).trim() : null } : {}),
-        ...(transportPreference !== undefined ? { transportPreference } : {}),
+        ...(transportPreference !== undefined ? { transportPreference: recalcJourneyResolution.selectedTransportMode || transportPreference } : {}),
         ...(journeyType !== undefined ? { journeyType } : {}),
         ...(includeIntercityInBudget !== undefined ? { includeIntercityInBudget: Boolean(includeIntercityInBudget) } : {})
       }

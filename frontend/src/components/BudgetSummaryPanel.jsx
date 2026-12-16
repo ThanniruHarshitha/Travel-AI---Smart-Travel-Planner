@@ -32,9 +32,18 @@ const BudgetSummaryPanel = ({
     statusInfo.tone === 'warning' ? AlertTriangle : Info;
 
   const componentCards = [
+    ...(estimatedCost.budgetScope === 'complete_journey' ? [{
+      key: 'intercity',
+      label: 'Intercity Journey (Reserved)',
+      icon: <Car size={14} color="#0F766E" />,
+      numeric: components?.intercity ?? estimatedCost.reservedJourneyCost,
+      text: estimatedCost.journeyEstimateRange
+        ? `Range: ${formatCostRange(estimatedCost.journeyEstimateRange.min, estimatedCost.journeyEstimateRange.max, curr)} • Upper bound reserved`
+        : 'Reserved conservative upper bound'
+    }] : []),
     { key: 'stay', label: 'Accommodation', icon: <BedDouble size={14} color="#0F766E" />, numeric: components?.stay, text: breakdown.stay },
     { key: 'food', label: 'Food & Dining', icon: <Utensils size={14} color="#F59E0B" />, numeric: components?.food, text: breakdown.food },
-    { key: 'transport', label: 'Local Transport', icon: <Car size={14} color="#0284C7" />, numeric: components?.transport, text: breakdown.transport },
+    { key: 'transport', label: 'Local Transportation', icon: <Car size={14} color="#0284C7" />, numeric: components?.transport, text: breakdown.transport },
     { key: 'activities', label: 'Activities', icon: <Ticket size={14} color="#4F46E5" />, numeric: components?.activities, text: breakdown.activities },
     { key: 'misc', label: 'Miscellaneous', icon: <ShieldCheck size={14} color="#64748B" />, numeric: components?.misc, text: breakdown.misc }
   ];
@@ -55,9 +64,12 @@ const BudgetSummaryPanel = ({
       {/* Visual Multi-Segment Proportional Cost Breakdown Bar */}
       {totalForBar > 0 && (
         <div className="budget-stacked-bar" aria-label="Proportional cost breakdown">
+          {estimatedCost.budgetScope === 'complete_journey' && (
+            <div style={{ background: '#0F766E', width: `${Math.max(0, ((components?.intercity ?? estimatedCost.reservedJourneyCost ?? 0) / totalForBar) * 100)}%` }} title={`Intercity Journey: ${formatCurrency(components?.intercity ?? estimatedCost.reservedJourneyCost, curr)}`} />
+          )}
           <div className="budget-seg-stay" style={{ width: `${Math.max(0, ((components?.stay || 0) / totalForBar) * 100)}%` }} title={`Accommodation: ${formatCurrency(components?.stay, curr)}`} />
           <div className="budget-seg-food" style={{ width: `${Math.max(0, ((components?.food || 0) / totalForBar) * 100)}%` }} title={`Food: ${formatCurrency(components?.food, curr)}`} />
-          <div className="budget-seg-transport" style={{ width: `${Math.max(0, ((components?.transport || 0) / totalForBar) * 100)}%` }} title={`Transport: ${formatCurrency(components?.transport, curr)}`} />
+          <div className="budget-seg-transport" style={{ width: `${Math.max(0, ((components?.transport || 0) / totalForBar) * 100)}%` }} title={`Local Transportation: ${formatCurrency(components?.transport, curr)}`} />
           <div className="budget-seg-activities" style={{ width: `${Math.max(0, ((components?.activities || 0) / totalForBar) * 100)}%` }} title={`Activities: ${formatCurrency(components?.activities, curr)}`} />
           <div className="budget-seg-misc" style={{ width: `${Math.max(0, ((components?.misc || 0) / totalForBar) * 100)}%` }} title={`Misc: ${formatCurrency(components?.misc, curr)}`} />
         </div>
@@ -67,14 +79,24 @@ const BudgetSummaryPanel = ({
       <div className="cost-grid">
         <div className="cost-card">
           <div className="cost-card-header">
-            {hasSource || includeIntercityInBudget ? `Destination Estimated Cost (${curr})` : `Total Estimated Cost (${curr})`}
+            {estimatedCost.budgetScope === 'complete_journey'
+              ? `Complete Estimated Total (${curr})`
+              : (hasSource || includeIntercityInBudget ? `Destination Estimated Cost (${curr})` : `Total Estimated Cost (${curr})`)}
           </div>
           <div className="cost-card-val" id="budget-total-val">
             {formatCostRange(estimatedCost.min, estimatedCost.max, curr, 'Unavailable')}
           </div>
+          {estimatedCost.budgetScope === 'complete_journey' && isValidFiniteNumber(estimatedCost.destinationEstimatedTotal) && (
+            <div className="budget-component-sub" style={{ marginTop: '0.2rem' }}>
+              Reserved Journey: <strong>{formatCurrency(estimatedCost.reservedJourneyCost, curr)}</strong> • Destination: <strong>{formatCurrency(estimatedCost.destinationEstimatedTotal, curr)}</strong>
+            </div>
+          )}
           {isValidFiniteNumber(maxBudget) && maxBudget > 0 && (
             <div className="budget-component-sub">
               Max Ceiling: {formatCurrency(maxBudget, curr)}
+              {estimatedCost.budgetScope === 'complete_journey' && isValidFiniteNumber(estimatedCost.availableDestinationBudget) && (
+                <> • Remaining Dest. Allocation: {formatCurrency(estimatedCost.availableDestinationBudget, curr)}</>
+              )}
               {isValidFiniteNumber(estimatedCost.max) && (
                 <>
                   {' '}• {Math.round((estimatedCost.max / maxBudget) * 100)}% used
@@ -93,7 +115,9 @@ const BudgetSummaryPanel = ({
         </div>
 
         <div className="cost-card">
-          <div className="cost-card-header">Per Person</div>
+          <div className="cost-card-header">
+            {estimatedCost.budgetScope === 'complete_journey' ? 'Per Person (Complete)' : 'Per Person'}
+          </div>
           <div className="cost-card-val" id="budget-per-person-val">
             {formatCurrency(estimatedCost.perPerson, curr, 'Unavailable')}
           </div>
@@ -148,7 +172,7 @@ const BudgetSummaryPanel = ({
             Effective Service Choices {estimatedCost.preferredTier ? `(Preferred: ${estimatedCost.preferredTier})` : ''}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Transport: <strong>{estimatedCost.effectiveChoices.transport}</strong>
+            Accommodation: <strong>{estimatedCost.effectiveChoices.stay}</strong> • Food: <strong>{estimatedCost.effectiveChoices.food}</strong> • Local Transportation: <strong>{estimatedCost.effectiveChoices.transport}</strong>
           </div>
           {Array.isArray(estimatedCost.compromises) && estimatedCost.compromises.length > 0 && (
             <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem', color: 'var(--color-warning)' }}>
@@ -195,9 +219,9 @@ const BudgetSummaryPanel = ({
       {/* AI & Price Verification Disclaimer */}
       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
         Note: AI-generated recommendations, attraction details, and estimated prices are for planning guidance only and require independent verification.
-        {includeIntercityInBudget
-          ? ' Full journey budget validation (combining intercity + destination totals) is pending Stage 5; above figures cover destination expenses only.'
-          : hasSource
+        {estimatedCost.budgetScope === 'complete_journey'
+          ? ' Complete journey validation reserves the conservative upper intercity estimate; actual ticket fares may vary.'
+          : hasSource || includeIntercityInBudget
           ? ' Above budget totals cover destination expenses only; intercity journey estimates are shown separately and are not included in this total.'
           : ''}
       </div>

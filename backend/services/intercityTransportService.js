@@ -8,7 +8,12 @@
  *   intercity journey estimates so Stage 5 can reserve intercity costs cleanly.
  */
 
-const { KNOWN_COORDINATES } = require('../utils/geoUtils');
+const {
+  INTERCITY_LOCATIONS,
+  normalizeLocationKey,
+  resolveCuratedLocation,
+  resolveLocationAsync
+} = require('./locationResolutionService');
 
 const RATE_ASSUMPTIONS = {
   inrPerUsd: 84,
@@ -44,75 +49,36 @@ const RATE_ASSUMPTIONS = {
   }
 };
 
-const INTERCITY_LOCATIONS = {
-  ...KNOWN_COORDINATES,
-  newdelhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', iata: 'DEL', label: 'New Delhi' },
-  delhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', iata: 'DEL', label: 'Delhi' },
-  mumbai: { lat: 19.0760, lng: 72.8777, country: 'India', currency: 'INR', iata: 'BOM', label: 'Mumbai' },
-  bangalore: { lat: 12.9716, lng: 77.5946, country: 'India', currency: 'INR', iata: 'BLR', label: 'Bengaluru' },
-  bengaluru: { lat: 12.9716, lng: 77.5946, country: 'India', currency: 'INR', iata: 'BLR', label: 'Bengaluru' },
-  hyderabad: { lat: 17.3850, lng: 78.4867, country: 'India', currency: 'INR', iata: 'HYD', label: 'Hyderabad' },
-  chennai: { lat: 13.0827, lng: 80.2707, country: 'India', currency: 'INR', iata: 'MAA', label: 'Chennai' },
-  kolkata: { lat: 22.5726, lng: 88.3639, country: 'India', currency: 'INR', iata: 'CCU', label: 'Kolkata' },
-  goa: { lat: 15.2993, lng: 74.1240, country: 'India', currency: 'INR', iata: 'GOI', label: 'Goa' },
-  manali: { lat: 32.2432, lng: 77.1892, country: 'India', currency: 'INR', iata: 'KUU', label: 'Manali' },
-  srisailam: {
-    lat: 16.0733,
-    lng: 78.8687,
-    country: 'India',
-    currency: 'INR',
-    iata: null,
-    noAirport: true,
-    noRail: true,
-    nearestAirport: 'Hyderabad (HYD)',
-    nearestRail: 'Markapur Road / Kurnool',
-    label: 'Srisailam'
-  },
-  tirupati: { lat: 13.6288, lng: 79.4192, country: 'India', currency: 'INR', iata: 'TIR', label: 'Tirupati' },
-  tirupathi: { lat: 13.6288, lng: 79.4192, country: 'India', currency: 'INR', iata: 'TIR', label: 'Tirupati' },
-  pune: { lat: 18.5204, lng: 73.8567, country: 'India', currency: 'INR', iata: 'PNQ', label: 'Pune' },
-  ahmedabad: { lat: 23.0225, lng: 72.5714, country: 'India', currency: 'INR', iata: 'AMD', label: 'Ahmedabad' },
-  jaipur: { lat: 26.9124, lng: 75.7873, country: 'India', currency: 'INR', iata: 'JAI', label: 'Jaipur' },
-  udaipur: { lat: 24.5854, lng: 73.7125, country: 'India', currency: 'INR', iata: 'UDR', label: 'Udaipur' },
-  varanasi: { lat: 25.3176, lng: 82.9739, country: 'India', currency: 'INR', iata: 'VNS', label: 'Varanasi' },
-  kochi: { lat: 9.9312, lng: 76.2673, country: 'India', currency: 'INR', iata: 'COK', label: 'Kochi' },
-  kerala: { lat: 9.9312, lng: 76.2673, country: 'India', currency: 'INR', iata: 'COK', label: 'Kerala' },
-  amritsar: { lat: 31.6340, lng: 74.8723, country: 'India', currency: 'INR', iata: 'ATQ', label: 'Amritsar' },
-  srinagar: { lat: 34.0837, lng: 74.7973, country: 'India', currency: 'INR', iata: 'SXR', label: 'Srinagar' },
-  kashmir: { lat: 34.0837, lng: 74.7973, country: 'India', currency: 'INR', iata: 'SXR', label: 'Kashmir' },
-  ladakh: { lat: 34.1526, lng: 77.5771, country: 'India', currency: 'INR', iata: 'IXL', label: 'Ladakh' },
-  leh: { lat: 34.1526, lng: 77.5771, country: 'India', currency: 'INR', iata: 'IXL', label: 'Leh' },
-  chandigarh: { lat: 30.7333, lng: 76.7794, country: 'India', currency: 'INR', iata: 'IXC', label: 'Chandigarh' },
-  visakhapatnam: { lat: 17.6868, lng: 83.2185, country: 'India', currency: 'INR', iata: 'VTZ', label: 'Visakhapatnam' },
-  lucknow: { lat: 26.8467, lng: 80.9462, country: 'India', currency: 'INR', iata: 'LKO', label: 'Lucknow' },
-  mysuru: { lat: 12.2958, lng: 76.6394, country: 'India', currency: 'INR', iata: 'MYQ', label: 'Mysuru' },
-  madurai: { lat: 9.9252, lng: 78.1198, country: 'India', currency: 'INR', iata: 'IXM', label: 'Madurai' },
-  indore: { lat: 22.7196, lng: 75.8577, country: 'India', currency: 'INR', iata: 'IDR', label: 'Indore' },
-  bhopal: { lat: 23.2599, lng: 77.4126, country: 'India', currency: 'INR', iata: 'BHO', label: 'Bhopal' },
-  patna: { lat: 25.5941, lng: 85.1376, country: 'India', currency: 'INR', iata: 'PAT', label: 'Patna' },
-  guwahati: { lat: 26.1445, lng: 91.7362, country: 'India', currency: 'INR', iata: 'GAU', label: 'Guwahati' },
-  bhubaneswar: { lat: 20.2961, lng: 85.8245, country: 'India', currency: 'INR', iata: 'BBI', label: 'Bhubaneswar' },
-  andaman: { lat: 11.6234, lng: 92.7265, country: 'India', currency: 'INR', iata: 'IXZ', island: true, label: 'Andaman Islands' },
-  lakshadweep: { lat: 10.5667, lng: 72.6417, country: 'India', currency: 'INR', iata: 'AGX', island: true, label: 'Lakshadweep' },
-  paris: { lat: 48.8566, lng: 2.3522, country: 'France', currency: 'EUR', iata: 'CDG', label: 'Paris' },
-  london: { lat: 51.5074, lng: -0.1278, country: 'UK', currency: 'GBP', iata: 'LHR', label: 'London' },
-  rome: { lat: 41.9028, lng: 12.4964, country: 'Italy', currency: 'EUR', iata: 'FCO', label: 'Rome' },
-  zurich: { lat: 47.3769, lng: 8.5417, country: 'Switzerland', currency: 'CHF', iata: 'ZRH', label: 'Zurich' },
-  amsterdam: { lat: 52.3676, lng: 4.9041, country: 'Netherlands', currency: 'EUR', iata: 'AMS', label: 'Amsterdam' },
-  berlin: { lat: 52.5200, lng: 13.4050, country: 'Germany', currency: 'EUR', iata: 'BER', label: 'Berlin' },
-  newyork: { lat: 40.7128, lng: -74.0060, country: 'USA', currency: 'USD', iata: 'JFK', label: 'New York' },
-  losangeles: { lat: 34.0522, lng: -118.2437, country: 'USA', currency: 'USD', iata: 'LAX', label: 'Los Angeles' },
-  chicago: { lat: 41.8781, lng: -87.6298, country: 'USA', currency: 'USD', iata: 'ORD', label: 'Chicago' },
-  toronto: { lat: 43.6532, lng: -79.3832, country: 'Canada', currency: 'CAD', iata: 'YYZ', label: 'Toronto' },
-  dubai: { lat: 25.2048, lng: 55.2708, country: 'UAE', currency: 'AED', iata: 'DXB', label: 'Dubai' },
-  singapore: { lat: 1.3521, lng: 103.8198, country: 'Singapore', currency: 'SGD', iata: 'SIN', label: 'Singapore' },
-  tokyo: { lat: 35.6762, lng: 139.6503, country: 'Japan', currency: 'USD', iata: 'HND', island: true, label: 'Tokyo' },
-  bangkok: { lat: 13.7563, lng: 100.5018, country: 'Thailand', currency: 'THB', iata: 'BKK', label: 'Bangkok' },
-  bali: { lat: -8.4095, lng: 115.1889, country: 'Indonesia', currency: 'USD', iata: 'DPS', island: true, label: 'Bali' },
-  sydney: { lat: -33.8688, lng: 151.2093, country: 'Australia', currency: 'AUD', iata: 'SYD', island: true, label: 'Sydney' },
-  kathmandu: { lat: 27.7172, lng: 85.3240, country: 'Nepal', currency: 'NPR', iata: 'KTM', label: 'Kathmandu' },
-  colombo: { lat: 6.9271, lng: 79.8612, country: 'Sri Lanka', currency: 'LKR', iata: 'CMB', island: true, label: 'Colombo' }
-};
+function resolveKnownLocation(rawInput, providedCoords = null) {
+  const curated = resolveCuratedLocation(rawInput);
+  if (curated) return curated;
+
+  if (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) return null;
+  const trimmed = rawInput.trim();
+  const key = normalizeLocationKey(trimmed);
+
+  if (Number.isFinite(providedCoords?.lat) && Number.isFinite(providedCoords?.lng)) {
+    // Reject generic India-center fallback coordinates
+    const isIndiaCenter = Math.abs(Number(providedCoords.lat) - 20.5937) < 0.001 && Math.abs(Number(providedCoords.lng) - 78.9629) < 0.001;
+    if (!isIndiaCenter) {
+      return {
+        status: 'resolved',
+        resolutionSource: 'provided_coordinates',
+        input: trimmed,
+        normalized: trimmed,
+        key,
+        lat: Number(providedCoords.lat),
+        lng: Number(providedCoords.lng),
+        country: providedCoords.country || null,
+        iata: null,
+        island: false,
+        connectivityUnverified: true
+      };
+    }
+  }
+
+  return null;
+}
 
 const CURATED_ROUTE_DISTANCES_KM = {
   'delhi|manali': 540,
@@ -139,50 +105,9 @@ const OVERLAND_GROUPS = {
   Canada: 'north_america'
 };
 
-function normalizeLocationKey(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-}
+function normalizeLocationKey_unused() { return ''; }
 
-function resolveKnownLocation(rawInput, providedCoords = null) {
-  if (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) return null;
-  const trimmed = rawInput.trim();
-  const key = normalizeLocationKey(trimmed);
-  const match = INTERCITY_LOCATIONS[key];
-
-  if (match) {
-    return {
-      input: trimmed,
-      normalized: match.label || trimmed,
-      key,
-      lat: match.lat,
-      lng: match.lng,
-      country: match.country,
-      iata: match.iata || null,
-      island: Boolean(match.island),
-      noAirport: Boolean(match.noAirport),
-      noRail: Boolean(match.noRail),
-      nearestAirport: match.nearestAirport || null,
-      nearestRail: match.nearestRail || null
-    };
-  }
-
-  if (Number.isFinite(providedCoords?.lat) && Number.isFinite(providedCoords?.lng)) {
-    return {
-      input: trimmed,
-      normalized: trimmed,
-      key,
-      lat: Number(providedCoords.lat),
-      lng: Number(providedCoords.lng),
-      country: providedCoords.country || null,
-      iata: null,
-      island: false
-    };
-  }
-
-  return null;
-}
+/* removed duplicate resolveKnownLocation */
 
 function haversineKm(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
@@ -425,7 +350,11 @@ function estimateIntercityTransport({
   currency = 'INR',
   sourceCoordinates = null,
   destinationCoordinates = null,
-  providerFlightPrice = null
+  providerFlightPrice = null,
+  selfArrangedJourneyCost = undefined,
+  confirmPrepaidZeroJourney = false,
+  resolvedSourceLoc = null,
+  resolvedDestinationLoc = null
 } = {}) {
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const currCode = String(currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR';
@@ -489,8 +418,12 @@ function estimateIntercityTransport({
     };
   }
 
-  const srcLoc = resolveKnownLocation(cleanSource, sourceCoordinates);
-  const dstLoc = resolveKnownLocation(cleanDestination, destinationCoordinates);
+  const srcLoc = (resolvedSourceLoc && resolvedSourceLoc.status === 'resolved')
+    ? resolvedSourceLoc
+    : resolveKnownLocation(cleanSource, sourceCoordinates);
+  const dstLoc = (resolvedDestinationLoc && resolvedDestinationLoc.status === 'resolved')
+    ? resolvedDestinationLoc
+    : resolveKnownLocation(cleanDestination, destinationCoordinates);
 
   const externalSearchLinks = buildExternalSearchLinks({
     source: cleanSource,
@@ -501,25 +434,110 @@ function estimateIntercityTransport({
   });
 
   if (requestedMode === 'self_arranged') {
+    const hasManualInput =
+      selfArrangedJourneyCost !== undefined &&
+      selfArrangedJourneyCost !== null &&
+      selfArrangedJourneyCost !== '';
+    const parsedManual = hasManualInput ? Number(selfArrangedJourneyCost) : NaN;
+
+    if (confirmPrepaidZeroJourney === true && (!hasManualInput || parsedManual === 0)) {
+      return {
+        ...basePayload,
+        recommendedMode: 'self_arranged',
+        estimatedMin: 0,
+        estimatedMax: 0,
+        referenceEstimate: 0,
+        perPersonEstimate: 0,
+        estimationBasis: 'self_arranged_prepaid_zero',
+        status: 'self_arranged_prepaid_zero',
+        externalSearchLinks,
+        limitations: ['Prepaid or externally covered transportation confirmed with 0 additional journey cost.']
+      };
+    }
+
+    if (hasManualInput && Number.isFinite(parsedManual) && parsedManual >= 0) {
+      if (parsedManual === 0 && confirmPrepaidZeroJourney !== true) {
+        return {
+          ...basePayload,
+          recommendedMode: 'self_arranged',
+          estimationBasis: 'self_arranged_unconfirmed_zero',
+          status: 'self_arranged_invalid_cost',
+          externalSearchLinks,
+          limitations: ['Zero journey cost for self-arranged transport must be explicitly confirmed as prepaid/externally covered.']
+        };
+      }
+      const rounded = Math.round(parsedManual);
+      return {
+        ...basePayload,
+        recommendedMode: 'self_arranged',
+        estimatedMin: rounded,
+        estimatedMax: rounded,
+        referenceEstimate: rounded,
+        perPersonEstimate: Math.round(rounded / count),
+        estimationBasis: 'self_arranged_manual',
+        status: 'self_arranged_manual',
+        externalSearchLinks,
+        limitations: ['Using user-supplied self-arranged journey cost in the selected currency.']
+      };
+    }
+
+    if (hasManualInput) {
+      return {
+        ...basePayload,
+        recommendedMode: 'self_arranged',
+        estimationBasis: 'self_arranged_invalid_cost',
+        status: 'self_arranged_invalid_cost',
+        externalSearchLinks,
+        limitations: ['Self-arranged journey cost must be a valid non-negative number.']
+      };
+    }
+
     return {
       ...basePayload,
       recommendedMode: 'self_arranged',
       estimationBasis: 'self_arranged',
       status: 'self_arranged',
       externalSearchLinks,
-      limitations: ['Transportation is marked as self-arranged. Intercity fare is excluded from estimation.']
+      limitations: ['Transportation is marked as self-arranged. Intercity fare is excluded from estimation unless a manual cost is provided.']
     };
   }
 
   if (!srcLoc || !dstLoc) {
+    const failedSrc = !srcLoc ? resolvedSourceLoc : null;
+    const failedDst = !dstLoc ? resolvedDestinationLoc : null;
+    let errorType = 'transport_estimate_unavailable';
+    let msg = `Coordinates are unavailable for ${!srcLoc ? cleanSource : cleanDestination}. Unknown routes are not silently treated as zero cost.`;
+    let candidates = null;
+
+    if (failedSrc?.status === 'ambiguous') {
+      errorType = 'ambiguous_location';
+      msg = failedSrc.message;
+      candidates = failedSrc.candidates;
+    } else if (failedDst?.status === 'ambiguous') {
+      errorType = 'ambiguous_location';
+      msg = failedDst.message;
+      candidates = failedDst.candidates;
+    } else if (failedSrc?.errorType === 'temporary_provider_failure' || failedDst?.errorType === 'temporary_provider_failure') {
+      errorType = 'temporary_provider_failure';
+      msg = failedSrc?.message || failedDst?.message || 'Temporary location lookup failure.';
+    } else if (!srcLoc) {
+      errorType = 'unresolved_source';
+      msg = failedSrc?.message || `Could not resolve origin location "${cleanSource}".`;
+    } else if (!dstLoc) {
+      errorType = 'unresolved_destination';
+      msg = failedDst?.message || `Could not resolve destination location "${cleanDestination}".`;
+    }
+
     return {
       ...basePayload,
+      errorType,
+      candidates,
+      sourceResolution: failedSrc || srcLoc || null,
+      destinationResolution: failedDst || dstLoc || null,
       estimationBasis: 'unknown_route',
       status: 'unavailable',
       externalSearchLinks,
-      limitations: [
-        `Coordinates are unavailable for ${!srcLoc ? cleanSource : cleanDestination}. Unknown routes are not silently treated as zero cost.`
-      ],
+      limitations: [msg],
       warnings: ['Use the external discovery links to verify live fares and availability.']
     };
   }
@@ -583,6 +601,7 @@ function estimateIntercityTransport({
     warnings.unshift(selectedOption.reason || `Requested mode (${requestedMode}) is not supported as a direct service on this route. Recommended alternative: ${finalRec.mode}.`);
     return {
       ...basePayload,
+      errorType: 'unsupported_transport_mode',
       source: srcLoc.normalized,
       destination: dstLoc.normalized,
       recommendedMode: finalRec.mode,
@@ -627,10 +646,18 @@ function estimateIntercityTransport({
     }
   }
 
+  const connectivityUnverified = Boolean(srcLoc.connectivityUnverified || dstLoc.connectivityUnverified);
+  if (connectivityUnverified) {
+    limitations.push('Direct rail/air/bus connectivity is unverified for dynamically geocoded location(s); confirm local service availability via external discovery links.');
+  }
+
   return {
     ...basePayload,
     source: srcLoc.normalized,
     destination: dstLoc.normalized,
+    sourceResolution: srcLoc,
+    destinationResolution: dstLoc,
+    connectivityUnverified,
     recommendedMode: finalRec.mode,
     recommendationReason: finalRec.reason,
     distanceKm: effectiveMode === 'flight' ? straightLineKm : surfaceKm,
@@ -650,6 +677,26 @@ function estimateIntercityTransport({
   };
 }
 
+/**
+ * Async wrapper that resolves non-curated cities via OpenWeatherMap Geocoding API before estimation.
+ */
+async function estimateIntercityTransportAsync(params = {}) {
+  const { source = null, destination = '', geocodeOptions = {} } = params;
+  const cleanSource = typeof source === 'string' && source.trim() ? source.trim() : null;
+  const cleanDest = typeof destination === 'string' && destination.trim() ? destination.trim() : null;
+
+  const [resolvedSourceLoc, resolvedDestinationLoc] = await Promise.all([
+    cleanSource ? resolveLocationAsync(cleanSource, geocodeOptions) : Promise.resolve(null),
+    cleanDest ? resolveLocationAsync(cleanDest, geocodeOptions) : Promise.resolve(null)
+  ]);
+
+  return estimateIntercityTransport({
+    ...params,
+    resolvedSourceLoc,
+    resolvedDestinationLoc
+  });
+}
+
 module.exports = {
   RATE_ASSUMPTIONS,
   INTERCITY_LOCATIONS,
@@ -657,5 +704,6 @@ module.exports = {
   resolveKnownLocation,
   haversineKm,
   isOverlandConnected,
-  estimateIntercityTransport
+  estimateIntercityTransport,
+  estimateIntercityTransportAsync
 };

@@ -1,5 +1,5 @@
 const Groq = require('groq-sdk');
-const { validateAndOptimizeBudget, allocateAdaptiveBudget, allocateSelectiveEnhancedBudget, formatCost } = require('./budgetService');
+const { validateAndOptimizeBudget, allocateAdaptiveBudget, allocateSelectiveEnhancedBudget, resolveJourneyBudgetContext, resolveJourneyBudgetContextAsync, formatCost } = require('./budgetService');
 const { normalizeDestination, getActivityCoordinates } = require('../utils/geoUtils');
 const { getDestinationWeather } = require('./weatherService');
 const { generatePackingChecklist } = require('./packingService');
@@ -370,18 +370,20 @@ function parseOptionalMaxBudget(maxBudget) {
 /**
  * Procedural Fallback Engine
  */
-function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', destData, themePool, genericActivities, targetBudget = null, isEnhanced = false, allocation = null }) {
+function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', travelers = 'solo', travelerCount = 1, interests = [], currency = 'INR', destData, themePool, genericActivities, targetBudget = null, isEnhanced = false, allocation = null, journeyContext = null }) {
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const geoCenter = normalizeDestination(destination);
   const interestTags = interests.length > 0 ? interests : ['Culture', 'Food', 'Sightseeing'];
   const effectiveTier = ['budget', 'moderate', 'luxury'].includes(tier) ? tier : 'moderate';
-  const isPremiumLuxury = isEnhanced && effectiveTier === 'luxury';
+  const isPremiumLuxury = isEnhanced && effectiveTier === 'luxury' && (!allocation || (allocation.stayTier === 'luxury' && allocation.foodTier === 'luxury'));
 
   const itinerary = [];
   let activityBudgetLeft =
     !isEnhanced && allocation && allocation.hasMaxBudget && Number.isFinite(allocation.remainingActivityAllowance)
       ? allocation.remainingActivityAllowance
+      : isEnhanced && allocation && Number.isFinite(allocation.enhancedActivityAllowance)
+      ? allocation.enhancedActivityAllowance
       : null;
 
   for (let i = 1; i <= daysCount; i++) {
@@ -403,7 +405,10 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
           actTitle = isEnhanced ? `${slot} Upgraded: ${attraction.name}` : `${slot}: ${attraction.name}`;
           actDesc = `Experience ${attraction.name} situated in ${attraction.location}. Customized for ${interestTags.join(', ')}.`;
           actLoc = attraction.location;
-          actCost = attraction.cost[effectiveTier] || attraction.cost.moderate || (currency === 'USD' ? '$20' : '₹500');
+          const actTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
+            ? allocation.stayTier
+            : effectiveTier;
+          actCost = attraction.cost[actTier] || attraction.cost.moderate || (currency === 'USD' ? '$20' : '₹500');
           actTips = attraction.tip;
         }
       } else {
@@ -417,8 +422,11 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
           ? `Private guided VIP experience: ${gen.desc(destination)}`
           : gen.desc(destination);
         actLoc = gen.loc(destination);
+        const genTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
+          ? allocation.stayTier
+          : effectiveTier;
         actCost = typeof gen.costForTier === 'function'
-          ? gen.costForTier(effectiveTier, isEnhanced)
+          ? gen.costForTier(genTier, isPremiumLuxury)
           : gen.cost;
         actTips = isPremiumLuxury
           ? `${gen.tips} Priority VIP booking & private chauffeur drop-off.`
@@ -519,8 +527,9 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
     travelerCount: count,
     duration: daysCount,
     currency,
-    allocation: isEnhanced ? null : allocation,
-    preferredTier: effectiveTier
+    allocation: allocation || null,
+    preferredTier: effectiveTier,
+    journeyContext: journeyContext || null
   });
 
   const summary = isPremiumLuxury
@@ -609,6 +618,10 @@ function synthesizeItinerary(params) {
     }
   ];
 
+  const strictTargetDestBudget = params.journeyContext?.includeIntercityInBudget && Number.isFinite(parsedMaxBudget)
+    ? Math.max(parsedMaxBudget - (params.journeyContext.reservedJourneyCost || 0), 0)
+    : parsedMaxBudget;
+
   // 1. Strict Plan
   const strictPlan = synthesizePlanForTier({
     destination,
@@ -621,12 +634,20 @@ function synthesizeItinerary(params) {
     destData,
     themePool,
     genericActivities,
-    targetBudget: parsedMaxBudget,
+    targetBudget: strictTargetDestBudget,
     isEnhanced: false,
-    allocation: params.adaptiveAllocation || null
+    allocation: params.adaptiveAllocation || null,
+    journeyContext: params.journeyContext || null
   });
 
-  // 2. Enhanced Plan (optional upgraded tier; not constrained by user's strict ceiling)
+  // 2. Enhanced Plan (selective comfort upgrade targeting ~25-50% above primary destination cost)
+  const enhancedAllocation = allocateSelectiveEnhancedBudget({
+    primaryAllocation: params.adaptiveAllocation || null,
+    primaryTotal: strictPlan.estimatedCost?.destinationEstimatedTotal ?? strictPlan.estimatedCost?.max ?? null,
+    travelerCount: count,
+    duration,
+    currency: currCode
+  });
   const enhancedPlan = synthesizePlanForTier({
     destination,
     duration,
@@ -639,7 +660,9 @@ function synthesizeItinerary(params) {
     themePool,
     genericActivities,
     targetBudget: null,
-    isEnhanced: true
+    isEnhanced: true,
+    allocation: enhancedAllocation,
+    journeyContext: params.journeyContext || null
   });
 
   const strictMax = strictPlan.estimatedCost?.max;
@@ -647,6 +670,7 @@ function synthesizeItinerary(params) {
   const bothValid = Number.isFinite(strictMax) && Number.isFinite(enhancedMax);
   const totalExtra = bothValid ? Math.max(enhancedMax - strictMax, 0) : null;
   const extraPerPerson = totalExtra !== null && count > 0 ? Math.round(totalExtra / count) : null;
+  const percentageIncrease = bothValid && strictMax > 0 ? Math.round(((enhancedMax - strictMax) / strictMax) * 100) : null;
   const extraOverUserBudget = Number.isFinite(enhancedMax) && Number.isFinite(parsedMaxBudget)
     ? Math.max(enhancedMax - parsedMaxBudget, 0)
     : null;
@@ -691,21 +715,25 @@ function synthesizeItinerary(params) {
     upgradeDetails: {
       totalExtra,
       extraPerPerson,
+      percentageIncrease,
       extraOverUserBudget,
       indicativeTarget,
-      perks: enhancedTier === 'luxury'
-        ? [
-            '5-star luxury resort / heritage palace accommodation',
-            'Dedicated private AC chauffeur vehicle for all excursions',
-            'Fine dining chef tastings & VIP skip-the-line private tours',
-            'Curated sunset experiences & priority concierge access'
-          ]
-        : [
-            'Dedicated private AC cab transfers for all daily excursions',
-            'Upgraded 3-4 star boutique resort / heritage room stay',
-            'Exclusive chef-curated dinner & regional specialty tastings',
-            'Premium skip-the-line activity entries & guided experience'
-          ]
+      serviceImprovements: enhancedAllocation?.serviceImprovements || [],
+      perks: (Array.isArray(enhancedAllocation?.serviceImprovements) && enhancedAllocation.serviceImprovements.length > 0)
+        ? enhancedAllocation.serviceImprovements
+        : (enhancedTier === 'luxury'
+          ? [
+              '5-star luxury resort / heritage palace accommodation',
+              'Dedicated private AC chauffeur vehicle for all excursions',
+              'Fine dining chef tastings & VIP skip-the-line private tours',
+              'Curated sunset experiences & priority concierge access'
+            ]
+          : [
+              'Dedicated private AC cab transfers for all daily excursions',
+              'Upgraded 3-4 star boutique resort / heritage room stay',
+              'Exclusive chef-curated dinner & regional specialty tastings',
+              'Premium skip-the-line activity entries & guided experience'
+            ])
     },
     summary: strictPlan.summary,
     estimatedCost: strictPlan.estimatedCost,
@@ -746,9 +774,57 @@ async function generateTripPlan(params) {
   const currSym = isUSD ? '$' : '₹';
   const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
   const { strictTier, enhancedTier } = resolvePlanTiers(budget);
+
+  const journeyResolution = await resolveJourneyBudgetContextAsync({
+    source,
+    destination: geo.normalized,
+    travelerCount: count,
+    duration: daysCount,
+    preferredTier: strictTier,
+    currency: currCode,
+    maxBudget: parsedMaxBudget,
+    transportPreference,
+    journeyType,
+    includeIntercityInBudget: Boolean(includeIntercityInBudget),
+    selfArrangedJourneyCost: params.selfArrangedJourneyCost,
+    confirmPrepaidZeroJourney: Boolean(params.confirmPrepaidZeroJourney),
+    destinationCoordinates: geo,
+    geocodeOptions: params.geocodeOptions || {}
+  });
+
+  if (!journeyResolution.feasible) {
+    return {
+      infeasible: true,
+      journeyValidationFailed: Boolean(journeyResolution.journeyValidationFailed),
+      errorType: journeyResolution.errorType || (journeyResolution.journeyValidationFailed ? 'transport_estimate_unavailable' : 'budget_infeasible'),
+      candidates: journeyResolution.candidates || null,
+      reason: journeyResolution.reason,
+      minimumFeasibleCost: journeyResolution.minimumFeasibleCost,
+      minimumDestinationFeasibleCost: journeyResolution.minimumDestinationFeasibleCost ?? null,
+      reservedJourneyCost: journeyResolution.reservedJourneyCost ?? null,
+      shortfall: journeyResolution.shortfall,
+      maxBudget: parsedMaxBudget,
+      currency: currCode,
+      currencySymbol: currSym,
+      preferredTier: strictTier,
+      source: source && typeof source === 'string' && source.trim() ? source.trim() : null,
+      destination: geo.normalized,
+      transportPreference: journeyResolution.selectedTransportMode || transportPreference,
+      journeyType: journeyType || 'round_trip',
+      includeIntercityInBudget: Boolean(includeIntercityInBudget),
+      transportEstimate: journeyResolution.transportEstimate,
+      strictPlan: null,
+      enhancedPlan: null,
+      adjustmentSuggestions: journeyResolution.adjustmentSuggestions || []
+    };
+  }
+
+  const effectiveTransportPreference = journeyResolution.selectedTransportMode || transportPreference || 'recommend';
+  const effectiveDestMaxBudget = journeyResolution.availableDestinationBudget;
+
   const adaptiveAllocation = allocateAdaptiveBudget({
     preferredTier: strictTier,
-    maxBudget: parsedMaxBudget,
+    maxBudget: effectiveDestMaxBudget,
     travelerCount: count,
     duration: daysCount,
     currency: currCode
@@ -772,21 +848,29 @@ async function generateTripPlan(params) {
   });
 
   if (!adaptiveAllocation.feasible) {
+    const reserved = journeyResolution.reservedJourneyCost || 0;
+    const combinedMin = reserved + adaptiveAllocation.minimumFeasibleCost;
+    const combinedShortfall = parsedMaxBudget ? Math.max(combinedMin - Math.round(parsedMaxBudget), 0) : adaptiveAllocation.shortfall;
     return {
       infeasible: true,
-      reason: adaptiveAllocation.compromises[0] || `Maximum budget is below minimum feasible cost (${formatCost(adaptiveAllocation.minimumFeasibleCost, currCode)}).`,
-      minimumFeasibleCost: adaptiveAllocation.minimumFeasibleCost,
-      shortfall: adaptiveAllocation.shortfall,
+      reason: adaptiveAllocation.compromises[0] || `Maximum budget is below minimum feasible cost (${formatCost(combinedMin, currCode)}).`,
+      minimumFeasibleCost: combinedMin,
+      minimumDestinationFeasibleCost: adaptiveAllocation.minimumFeasibleCost,
+      reservedJourneyCost: reserved,
+      shortfall: combinedShortfall,
       maxBudget: parsedMaxBudget,
       currency: currCode,
       currencySymbol: currSym,
       preferredTier: strictTier,
+      transportPreference: effectiveTransportPreference,
+      transportEstimate: journeyResolution.transportEstimate,
+      includeIntercityInBudget: Boolean(includeIntercityInBudget),
       strictPlan: null,
       enhancedPlan: null,
       weatherSnapshot,
       packingChecklist,
       adjustmentSuggestions: [
-        `Increase maximum budget to at least ${formatCost(adaptiveAllocation.minimumFeasibleCost, currCode)}.`,
+        `Increase maximum budget to at least ${formatCost(combinedMin, currCode)}.`,
         `Reduce trip duration below ${daysCount} day(s).`,
         `Reduce traveler count below ${count} traveler(s).`
       ]
@@ -820,11 +904,14 @@ async function generateTripPlan(params) {
     currCode,
     currSym,
     parsedMaxBudget,
+    effectiveDestMaxBudget,
     adaptiveAllocation,
+    journeyContext: journeyResolution.journeyContext,
+    transportEstimate: journeyResolution.transportEstimate,
     weatherSnapshot,
     packingChecklist,
     source: source && typeof source === 'string' && source.trim() ? source.trim() : null,
-    transportPreference: transportPreference || 'recommend',
+    transportPreference: effectiveTransportPreference,
     journeyType: journeyType || 'round_trip',
     includeIntercityInBudget: Boolean(includeIntercityInBudget)
   };
@@ -1068,10 +1155,13 @@ Strict Requirements:
           console.warn(`[AI Service] Strict plan total (${parsedPlan.strictPlan.estimatedCost.max}) exceeded maxBudget (${parsedMaxBudget}). Engaging budget-constrained procedural fallback...`);
           const fbPlan = synthesizeItinerary({
             ...params,
+            transportPreference: effectiveTransportPreference,
             adaptiveAllocation,
+            journeyContext: journeyResolution.journeyContext,
             weatherSnapshot,
             packingChecklist
           });
+          fbPlan.transportEstimate = journeyResolution.transportEstimate;
           if (fbPlan?.strictPlan?.estimatedCost?.max <= parsedMaxBudget) {
             return fbPlan;
           }
@@ -1088,6 +1178,7 @@ Strict Requirements:
             packingChecklist
           };
         }
+        parsedPlan.transportEstimate = journeyResolution.transportEstimate;
         console.log(`[AI Service] Successfully synthesized ${daysCount}-day itinerary for ${geo.normalized} via Groq.`);
         console.log(`[AI Service] Final generation source: groq-standard`);
         return parsedPlan;
@@ -1103,7 +1194,13 @@ Strict Requirements:
 
   // Fallback: Built-in Procedural Dual Synthesis Engine
   console.log(`[AI Service] Using Procedural Synthesis Fallback Engine for ${destination}`);
-  const proceduralResult = synthesizeItinerary({ ...params, adaptiveAllocation });
+  const proceduralResult = synthesizeItinerary({
+    ...params,
+    transportPreference: effectiveTransportPreference,
+    adaptiveAllocation,
+    journeyContext: journeyResolution.journeyContext
+  });
+  proceduralResult.transportEstimate = journeyResolution.transportEstimate;
   if (parsedMaxBudget && proceduralResult.strictPlan?.estimatedCost?.max > parsedMaxBudget) {
     return {
       constructionFailed: true,
@@ -1274,23 +1371,24 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
   parsed.enhancedPlan.journeyType = ctx.journeyType || 'round_trip';
   parsed.enhancedPlan.includeIntercityInBudget = Boolean(ctx.includeIntercityInBudget);
 
-  // Execute independent budget validation on Strict Plan using user's actual maxBudget
+  // Execute independent budget validation on Strict Plan using destination maxBudget + journeyContext
   const validatedStrictCost = validateAndOptimizeBudget({
     plan: parsed.strictPlan,
     tier: strictTier,
-    maxBudget: parsedMaxBudget,
+    maxBudget: ctx.effectiveDestMaxBudget !== undefined ? ctx.effectiveDestMaxBudget : parsedMaxBudget,
     travelerCount: ctx.count,
     duration: ctx.duration,
     currency: ctx.currCode,
     allocation: ctx.adaptiveAllocation || null,
-    preferredTier: strictTier
+    preferredTier: strictTier,
+    journeyContext: ctx.journeyContext || null
   });
   parsed.strictPlan.estimatedCost = validatedStrictCost;
 
   // Execute independent budget validation on Enhanced Plan as an optional upgraded experience (no hard ceiling)
   const enhancedAllocation = ctx.enhancedAllocation || allocateSelectiveEnhancedBudget({
     primaryAllocation: ctx.adaptiveAllocation || null,
-    primaryTotal: validatedStrictCost?.max || null,
+    primaryTotal: validatedStrictCost?.destinationEstimatedTotal ?? validatedStrictCost?.max ?? null,
     travelerCount: ctx.count,
     duration: ctx.duration,
     currency: ctx.currCode
@@ -1303,7 +1401,8 @@ function parseAndValidateAIResponse(responseOrParsed, ctx) {
     duration: ctx.duration,
     currency: ctx.currCode,
     allocation: enhancedAllocation,
-    preferredTier: enhancedTier
+    preferredTier: enhancedTier,
+    journeyContext: ctx.journeyContext || null
   });
   parsed.enhancedPlan.estimatedCost = validatedEnhancedCost;
 
@@ -1383,7 +1482,7 @@ const parseAndValidateGeminiResponse = parseAndValidateAIResponse;
  * using Groq with procedural fallback, preserving effective tier, currency,
  * traveler count, duration, and maxBudget unless explicitly changed.
  */
-async function refineTripPlan({ existingItinerary, instruction, destination, currency = null, maxBudget = null, existingChecklist = null, weatherSnapshot = null }) {
+async function refineTripPlan({ existingItinerary, instruction, destination, currency = null, maxBudget = null, existingChecklist = null, weatherSnapshot = null, journeyContext = null }) {
   const safeExisting = existingItinerary && typeof existingItinerary === 'object' ? existingItinerary : {};
   const geo = normalizeDestination(destination || safeExisting.destination);
   const rawCurrency = currency || safeExisting.estimatedCost?.currency || 'INR';
@@ -1410,6 +1509,33 @@ async function refineTripPlan({ existingItinerary, instruction, destination, cur
   const effectiveMaxBudget = parseOptionalMaxBudget(
     maxBudget !== null && maxBudget !== undefined ? maxBudget : safeExisting.maxBudget
   );
+
+  const effectiveJourneyContext = journeyContext || (safeExisting.includeIntercityInBudget && Number.isFinite(Number(safeExisting.estimatedCost?.reservedJourneyCost))
+    ? {
+        includeIntercityInBudget: true,
+        originalMaxBudget: effectiveMaxBudget,
+        reservedJourneyCost: Number(safeExisting.estimatedCost.reservedJourneyCost),
+        journeyEstimatedMin: safeExisting.estimatedCost?.journeyEstimateRange?.min ?? Number(safeExisting.estimatedCost.reservedJourneyCost),
+        journeyEstimatedMax: safeExisting.estimatedCost?.journeyEstimateRange?.max ?? Number(safeExisting.estimatedCost.reservedJourneyCost),
+        journeyReferenceEstimate: safeExisting.estimatedCost?.journeyEstimateRange?.reference ?? Number(safeExisting.estimatedCost.reservedJourneyCost),
+        journeyEstimateRange: safeExisting.estimatedCost?.journeyEstimateRange || null,
+        transportPreference: safeExisting.transportPreference || 'recommend',
+        journeyType: safeExisting.journeyType || 'round_trip',
+        source: safeExisting.source || null
+      }
+    : null);
+  const effectiveDestMaxBudget = effectiveJourneyContext?.includeIntercityInBudget && Number.isFinite(effectiveMaxBudget)
+    ? Math.max(effectiveMaxBudget - (effectiveJourneyContext.reservedJourneyCost || 0), 0)
+    : effectiveMaxBudget;
+  const effectiveAllocation = effectiveDestMaxBudget
+    ? allocateAdaptiveBudget({
+        preferredTier: effectiveTier,
+        maxBudget: effectiveDestMaxBudget,
+        travelerCount: effectiveTravelerCount,
+        duration: effectiveDuration,
+        currency: currCode
+      })
+    : null;
 
   if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim() !== '') {
     try {
@@ -1486,10 +1612,12 @@ Instructions:
         const updatedCost = validateAndOptimizeBudget({
           plan: { itinerary: parsed.itinerary },
           tier: effectiveTier,
-          maxBudget: effectiveMaxBudget,
+          maxBudget: effectiveDestMaxBudget,
           travelerCount: effectiveTravelerCount,
           duration: effectiveDuration,
-          currency: currCode
+          currency: currCode,
+          allocation: effectiveAllocation,
+          journeyContext: effectiveJourneyContext
         });
 
         return {
@@ -1554,10 +1682,12 @@ Instructions:
   const updatedCost = validateAndOptimizeBudget({
     plan: { itinerary: modifiedItinerary },
     tier: effectiveTier,
-    maxBudget: effectiveMaxBudget,
+    maxBudget: effectiveDestMaxBudget,
     travelerCount: effectiveTravelerCount,
     duration: finalDuration,
-    currency: currCode
+    currency: currCode,
+    allocation: effectiveAllocation,
+    journeyContext: effectiveJourneyContext
   });
 
   return {

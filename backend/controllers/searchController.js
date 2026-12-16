@@ -1,5 +1,5 @@
 const { searchSerpApi } = require('../services/travelSearchService');
-const { estimateIntercityTransport } = require('../services/intercityTransportService');
+const { estimateIntercityTransportAsync } = require('../services/intercityTransportService');
 
 const isValidDate = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -168,7 +168,7 @@ const estimateTransport = async (req, res) => {
     return res.status(400).json({ message: 'Currency must be INR or USD.' });
   }
 
-  const estimate = estimateIntercityTransport({
+  const estimate = await estimateIntercityTransportAsync({
     source: source ? source.trim() : null,
     destination: destination.trim(),
     travelerCount: parsedCount,

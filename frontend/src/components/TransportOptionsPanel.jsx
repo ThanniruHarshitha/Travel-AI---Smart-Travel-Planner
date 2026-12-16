@@ -356,56 +356,60 @@ const TransportOptionsPanel = ({
       )}
 
       {/* Optional Live Flight Discovery + External Search Links */}
-      <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid #E2E8F0', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-          <input
-            type="text"
-            aria-label="Origin Airport IATA"
-            placeholder="Origin IATA (e.g. HYD)"
-            maxLength={3}
-            value={originIata}
-            onChange={(e) => setOriginIata(e.target.value.toUpperCase())}
-            style={{ width: '130px', padding: '0.4rem 0.6rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.8rem', textTransform: 'uppercase' }}
-          />
-          <input
-            type="text"
-            aria-label="Destination Airport IATA"
-            placeholder="Dest IATA (e.g. GOI)"
-            maxLength={3}
-            value={destIata}
-            onChange={(e) => setDestIata(e.target.value.toUpperCase())}
-            style={{ width: '130px', padding: '0.4rem 0.6rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.8rem', textTransform: 'uppercase' }}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={loadingFlights || !/^[A-Z]{3}$/.test(originIata) || !/^[A-Z]{3}$/.test(destIata) || originIata === destIata}
-            onClick={handleSearchFlights}
-            style={{ width: 'auto', padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-          >
-            <Search size={14} />
-            <span>{loadingFlights ? 'Searching...' : 'Search Live Flights'}</span>
-          </button>
-        </div>
+      {source && (
+        <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid #E2E8F0', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+          {activeEst?.options?.some((o) => o.mode === 'flight' && o.available) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <input
+                type="text"
+                aria-label="Origin Airport IATA"
+                placeholder="Origin IATA (e.g. HYD)"
+                maxLength={3}
+                value={originIata}
+                onChange={(e) => setOriginIata(e.target.value.toUpperCase())}
+                style={{ width: '130px', padding: '0.4rem 0.6rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.8rem', textTransform: 'uppercase' }}
+              />
+              <input
+                type="text"
+                aria-label="Destination Airport IATA"
+                placeholder="Dest IATA (e.g. GOI)"
+                maxLength={3}
+                value={destIata}
+                onChange={(e) => setDestIata(e.target.value.toUpperCase())}
+                style={{ width: '130px', padding: '0.4rem 0.6rem', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.8rem', textTransform: 'uppercase' }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={loadingFlights || !/^[A-Z]{3}$/.test(originIata) || !/^[A-Z]{3}$/.test(destIata) || originIata === destIata}
+                onClick={handleSearchFlights}
+                style={{ width: 'auto', padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Search size={14} />
+                <span>{loadingFlights ? 'Searching...' : 'Search Live Flights'}</span>
+              </button>
+            </div>
+          )}
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-          {links.googleFlights && (
-            <a href={links.googleFlights} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
-              Google Flights <ExternalLink size={12} />
-            </a>
-          )}
-          {(links.irctc || routeCheck?.supported) && (
-            <a href={links.irctc || 'https://www.irctc.co.in/nget/train-search'} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
-              IRCTC Trains <ExternalLink size={12} />
-            </a>
-          )}
-          {(links.redBus || routeCheck?.supported) && (
-            <a href={links.redBus || 'https://www.redbus.in/'} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
-              redBus <ExternalLink size={12} />
-            </a>
-          )}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {links.googleFlights && (
+              <a href={links.googleFlights} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
+                Google Flights <ExternalLink size={12} />
+              </a>
+            )}
+            {(links.irctc || routeCheck?.supported) && (
+              <a href={links.irctc || 'https://www.irctc.co.in/nget/train-search'} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
+                IRCTC Trains <ExternalLink size={12} />
+              </a>
+            )}
+            {(links.redBus || routeCheck?.supported) && (
+              <a href={links.redBus || 'https://www.redbus.in/'} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: 'auto', padding: '0.38rem 0.75rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', textDecoration: 'none' }}>
+                redBus <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {flightError && (
         <div style={{ marginTop: '0.65rem', fontSize: '0.8rem', color: '#B42318' }}>{flightError}</div>
@@ -431,14 +435,18 @@ const TransportOptionsPanel = ({
         </div>
       )}
 
-      {/* Stage 4 Boundary & Estimation Disclaimers */}
+      {/* Transportation Scope & Estimation Disclaimers */}
       <div style={{ marginTop: '0.85rem', padding: '0.65rem 0.85rem', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.78rem', display: 'flex', alignItems: 'flex-start', gap: '0.45rem' }}>
         <Info size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
         <div>
           Intercity estimates and external links are for planning discovery only—not confirmed schedules or live booking fares.
           Intercity travel time is not automatically deducted from sightseeing days.
-          {includeIntercityInBudget
-            ? ' Complete journey budget integration (combining intercity and destination expenses into your budget ceiling) is pending in Stage 5; the validated budget above currently reflects destination expenses only.'
+          {activeEst?.status === 'self_arranged_prepaid_zero'
+            ? ' Confirmed prepaid / externally covered journey with zero additional intercity cost.'
+            : includeIntercityInBudget && activeEst?.status === 'estimated'
+            ? ' Complete journey budgeting active: the upper-bound intercity estimate is reserved within your total budget ceiling.'
+            : !includeIntercityInBudget && activeEst?.status === 'estimated'
+            ? ' Destination-only budgeting active: intercity expenses are estimated separately and excluded from the destination budget ceiling.'
             : ''}
           {activeEst?.currencyNote ? ` ${activeEst.currencyNote}` : ''}
         </div>

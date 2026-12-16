@@ -878,6 +878,8 @@ function allocateSelectiveEnhancedBudget({
  * scales stay/food/transport down to minimum feasible floor rates without fabricating
  * an unrealistic total below feasible floor costs.
  */
+const { estimateIntercityTransport, estimateIntercityTransportAsync } = require('./intercityTransportService');
+
 function validateAndOptimizeBudget({
   plan,
   tier = 'moderate',
@@ -887,7 +889,8 @@ function validateAndOptimizeBudget({
   currency = 'INR',
   optimize = true,
   allocation = null,
-  preferredTier = null
+  preferredTier = null,
+  journeyContext = null
 }) {
   const safePlan = plan && typeof plan === 'object' ? plan : {};
   const currCode = currency === 'USD' ? 'USD' : 'INR';
@@ -995,6 +998,14 @@ function validateAndOptimizeBudget({
   const parsedMaxBudget = Number.isFinite(rawParsedBudget) && rawParsedBudget > 0
     ? rawParsedBudget
     : null;
+
+  const includeIntercity = Boolean(journeyContext && journeyContext.includeIntercityInBudget);
+  const reservedJourneyCost = includeIntercity && Number.isFinite(Number(journeyContext?.reservedJourneyCost))
+    ? Math.max(Math.round(Number(journeyContext.reservedJourneyCost)), 0)
+    : 0;
+  const originalMaxBudget = includeIntercity && Number.isFinite(Number(journeyContext?.originalMaxBudget)) && Number(journeyContext.originalMaxBudget) > 0
+    ? Number(journeyContext.originalMaxBudget)
+    : parsedMaxBudget;
 
   let isOptimized = false;
   let isBudgetFeasible = true;
@@ -1104,13 +1115,48 @@ function validateAndOptimizeBudget({
     );
   }
 
-  const minTotal = Math.round(calculatedTotal * 0.92);
-  const maxTotal = calculatedTotal;
+  const destinationTotal = calculatedTotal;
+  const destinationMin = Math.round(destinationTotal * 0.92);
+  const completeEstimatedTotal = includeIntercity ? reservedJourneyCost + destinationTotal : null;
+  const journeyMin = includeIntercity && Number.isFinite(Number(journeyContext?.journeyEstimatedMin))
+    ? Math.max(Math.round(Number(journeyContext.journeyEstimatedMin)), 0)
+    : reservedJourneyCost;
+  const completeEstimatedMin = includeIntercity ? journeyMin + destinationMin : null;
+
+  if (includeIntercity && originalMaxBudget) {
+    if (completeEstimatedTotal <= originalMaxBudget) {
+      isBudgetFeasible = true;
+      isBudgetValidated = true;
+      budgetShortfall = 0;
+      validationStatus = isOptimized ? 'optimized_within_budget' : 'within_budget';
+    } else {
+      isBudgetFeasible = false;
+      isBudgetValidated = false;
+      budgetShortfall = Math.max(completeEstimatedTotal - Math.round(originalMaxBudget), 0);
+      validationStatus = isOptimized || (allocation && !allocation.feasible)
+        ? 'exceeds_budget_infeasible'
+        : 'exceeds_budget_ceiling';
+    }
+  }
+
+  const minTotal = includeIntercity ? completeEstimatedMin : destinationMin;
+  const maxTotal = includeIntercity ? completeEstimatedTotal : destinationTotal;
   const perPerson = Math.round(maxTotal / count);
 
   return {
     currency: currCode,
     currencySymbol: currSym,
+    budgetScope: includeIntercity ? 'complete_journey' : 'destination_only',
+    originalMaxBudget: originalMaxBudget ?? null,
+    reservedJourneyCost: includeIntercity ? reservedJourneyCost : 0,
+    availableDestinationBudget: includeIntercity && originalMaxBudget
+      ? Math.max(originalMaxBudget - reservedJourneyCost, 0)
+      : null,
+    destinationEstimatedMin: destinationMin,
+    destinationEstimatedTotal: destinationTotal,
+    completeEstimatedMin,
+    completeEstimatedTotal,
+    journeyEstimateRange: journeyContext?.journeyEstimateRange || null,
     min: minTotal,
     max: maxTotal,
     perPerson,
@@ -1137,8 +1183,10 @@ function validateAndOptimizeBudget({
       transport: transportTotal,
       activities: totalActivitiesCost,
       misc: miscBuffer,
+      ...(includeIntercity ? { intercity: reservedJourneyCost } : {}),
       subtotal,
-      total: calculatedTotal
+      destinationTotal,
+      total: maxTotal
     },
     breakdown: {
       stay: `${formatCost(effectiveStayRate, currCode)}/room/night (${stayLabel} • Total: ${formatCost(accommodationTotal, currCode)})`,
@@ -1154,12 +1202,448 @@ function calculateBudgetOnly(params) {
   return validateAndOptimizeBudget({ ...params, optimize: false });
 }
 
+/**
+ * Resolves authoritative journey cost reservation & pre-generation feasibility
+ * for Stage 5 complete journey budgeting.
+ */
+function resolveJourneyBudgetContext(params = {}) {
+  const transportEstimate = estimateIntercityTransport({
+    source: params.source,
+    destination: params.destination,
+    travelerCount: params.travelerCount,
+    transportPreference: params.transportPreference,
+    journeyType: params.journeyType,
+    currency: params.currency === 'USD' ? 'USD' : 'INR',
+    destinationCoordinates: params.destinationCoordinates,
+    selfArrangedJourneyCost: params.selfArrangedJourneyCost,
+    confirmPrepaidZeroJourney: params.confirmPrepaidZeroJourney
+  });
+  return buildJourneyResolutionFromEstimate({ ...params, transportEstimate });
+}
+
+async function resolveJourneyBudgetContextAsync(params = {}) {
+  const transportEstimate = await estimateIntercityTransportAsync({
+    source: params.source,
+    destination: params.destination,
+    travelerCount: params.travelerCount,
+    transportPreference: params.transportPreference,
+    journeyType: params.journeyType,
+    currency: params.currency === 'USD' ? 'USD' : 'INR',
+    destinationCoordinates: params.destinationCoordinates,
+    selfArrangedJourneyCost: params.selfArrangedJourneyCost,
+    confirmPrepaidZeroJourney: params.confirmPrepaidZeroJourney,
+    geocodeOptions: params.geocodeOptions || {}
+  });
+  return buildJourneyResolutionFromEstimate({ ...params, transportEstimate });
+}
+
+function buildJourneyResolutionFromEstimate({
+  transportEstimate,
+  source = null,
+  destination = '',
+  travelerCount = 1,
+  duration = 3,
+  preferredTier = 'moderate',
+  currency = 'INR',
+  maxBudget = null,
+  transportPreference = 'recommend',
+  journeyType = 'round_trip',
+  includeIntercityInBudget = false
+} = {}) {
+  const currCode = currency === 'USD' ? 'USD' : 'INR';
+  const rawMax = maxBudget !== null && maxBudget !== undefined && maxBudget !== '' ? parseFloat(maxBudget) : null;
+  const originalMaxBudget = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : null;
+
+  if (!includeIntercityInBudget) {
+    return {
+      includeIntercityInBudget: false,
+      budgetScope: 'destination_only',
+      feasible: true,
+      journeyValidationFailed: false,
+      originalMaxBudget,
+      availableDestinationBudget: originalMaxBudget,
+      reservedJourneyCost: 0,
+      selectedTransportMode: transportPreference,
+      transportEstimate,
+      journeyContext: null
+    };
+  }
+
+  const destFeasibility = analyzeBudgetFeasibility({
+    preferredTier,
+    maxBudget: originalMaxBudget,
+    travelerCount,
+    duration,
+    currency: currCode
+  });
+  const minDestCost = destFeasibility.minimumFeasibleCost;
+
+  // Handle self-arranged explicit manual or prepaid-zero cost
+  if (transportPreference === 'self_arranged') {
+    if (transportEstimate.status !== 'self_arranged_manual' && transportEstimate.status !== 'self_arranged_prepaid_zero') {
+      return {
+        includeIntercityInBudget: true,
+        budgetScope: 'complete_journey',
+        feasible: false,
+        journeyValidationFailed: true,
+        reason: transportEstimate.limitations?.[0] || 'Self-arranged transportation requires a valid non-negative journey cost or explicit prepaid-zero confirmation when complete budgeting is enabled.',
+        minimumFeasibleCost: null,
+        shortfall: null,
+        originalMaxBudget,
+        reservedJourneyCost: null,
+        availableDestinationBudget: null,
+        selectedTransportMode: 'self_arranged',
+        transportEstimate,
+        journeyContext: {
+          includeIntercityInBudget: true,
+          originalMaxBudget,
+          reservedJourneyCost: reserved,
+          journeyEstimatedMin: transportEstimate.estimatedMin,
+          journeyEstimatedMax: transportEstimate.estimatedMax,
+          journeyReferenceEstimate: transportEstimate.referenceEstimate,
+          journeyEstimateRange: {
+            min: transportEstimate.estimatedMin,
+            max: transportEstimate.estimatedMax,
+            reference: transportEstimate.referenceEstimate,
+            basis: transportEstimate.estimationBasis
+          },
+          transportPreference: 'self_arranged',
+          journeyType,
+          source
+        },
+        adjustmentSuggestions: [
+          'Enter your self-arranged journey cost in the selected currency.',
+          'Check "Prepaid / externally covered (0 additional cost)" if already paid.',
+          'Or uncheck "Include intercity expenses in total budget" for destination-only budgeting.'
+        ]
+      };
+    }
+    const reserved = transportEstimate.estimatedMax;
+    const availDest = originalMaxBudget !== null ? originalMaxBudget - reserved : null;
+    const remainingFeas = analyzeBudgetFeasibility({
+      preferredTier,
+      maxBudget: availDest !== null ? Math.max(availDest, 0) : null,
+      travelerCount,
+      duration,
+      currency: currCode
+    });
+    const minComplete = reserved + minDestCost;
+    if (originalMaxBudget !== null && (availDest <= 0 || !remainingFeas.feasible)) {
+      const shortfall = Math.max(minComplete - Math.round(originalMaxBudget), 0);
+      return {
+        includeIntercityInBudget: true,
+        budgetScope: 'complete_journey',
+        feasible: false,
+        journeyValidationFailed: false,
+        errorType: 'budget_infeasible',
+        reason: `Complete budget (${formatCost(originalMaxBudget, currCode)}) is below minimum feasible total (${formatCost(minComplete, currCode)} = ${formatCost(reserved, currCode)} journey + ${formatCost(minDestCost, currCode)} destination).`,
+        minimumFeasibleCost: minComplete,
+        minimumDestinationFeasibleCost: minDestCost,
+        reservedJourneyCost: reserved,
+        shortfall,
+        originalMaxBudget,
+        availableDestinationBudget: Math.max(availDest, 0),
+        selectedTransportMode: 'self_arranged',
+        transportEstimate,
+        journeyContext: {
+          includeIntercityInBudget: true,
+          originalMaxBudget,
+          reservedJourneyCost: reserved,
+          journeyEstimatedMin: transportEstimate.estimatedMin,
+          journeyEstimatedMax: transportEstimate.estimatedMax,
+          journeyReferenceEstimate: transportEstimate.referenceEstimate,
+          journeyEstimateRange: {
+            min: transportEstimate.estimatedMin,
+            max: transportEstimate.estimatedMax,
+            reference: transportEstimate.referenceEstimate,
+            basis: transportEstimate.estimationBasis
+          },
+          transportPreference: 'self_arranged',
+          journeyType,
+          source
+        },
+        adjustmentSuggestions: [
+          `Increase maximum budget to at least ${formatCost(minComplete, currCode)}.`,
+          'Reduce trip duration or traveler count.',
+          'Exclude already arranged journey expenses from the total budget.'
+        ]
+      };
+    }
+    return {
+      includeIntercityInBudget: true,
+      budgetScope: 'complete_journey',
+      feasible: true,
+      journeyValidationFailed: false,
+      originalMaxBudget,
+      availableDestinationBudget: availDest,
+      reservedJourneyCost: reserved,
+      selectedTransportMode: 'self_arranged',
+      transportEstimate,
+      journeyContext: {
+        includeIntercityInBudget: true,
+        originalMaxBudget,
+        reservedJourneyCost: reserved,
+        journeyEstimatedMin: transportEstimate.estimatedMin,
+        journeyEstimatedMax: transportEstimate.estimatedMax,
+        journeyReferenceEstimate: transportEstimate.referenceEstimate,
+        journeyEstimateRange: {
+          min: transportEstimate.estimatedMin,
+          max: transportEstimate.estimatedMax,
+          reference: transportEstimate.referenceEstimate,
+          basis: transportEstimate.estimationBasis
+        },
+        transportPreference: 'self_arranged',
+        journeyType,
+        source
+      }
+    };
+  }
+
+  // Non-self-arranged: must have a valid estimated route
+  if (!['estimated'].includes(transportEstimate.status)) {
+    const inferredErrorType =
+      transportEstimate.errorType ||
+      (transportEstimate.status === 'unsupported_route' || transportEstimate.status === 'connecting_required'
+        ? 'unsupported_transport_mode'
+        : 'transport_estimate_unavailable');
+    return {
+      includeIntercityInBudget: true,
+      budgetScope: 'complete_journey',
+      feasible: false,
+      journeyValidationFailed: true,
+      errorType: inferredErrorType,
+      candidates: transportEstimate.candidates || null,
+      reason: (transportEstimate.warnings?.[0] || transportEstimate.limitations?.[0] || 'Intercity journey estimate is unavailable for the selected route and mode.'),
+      minimumFeasibleCost: null,
+      shortfall: null,
+      originalMaxBudget,
+      reservedJourneyCost: null,
+      availableDestinationBudget: null,
+      selectedTransportMode: transportPreference,
+      transportEstimate,
+      adjustmentSuggestions: [
+        transportEstimate.status === 'missing_source'
+          ? 'Enter an origin (Traveling From) city.'
+          : inferredErrorType === 'ambiguous_location'
+          ? 'Include the state or country name (e.g., "Springfield, Illinois, USA") to disambiguate.'
+          : (inferredErrorType === 'unresolved_source' || inferredErrorType === 'unresolved_destination')
+          ? 'Verify the city spelling or add the state/country name, or uncheck intercity budgeting for destination-only planning.'
+          : (transportEstimate.recommendedMode ? `Switch to a supported mode such as ${transportEstimate.recommendedMode}.` : 'Choose a supported origin/destination and transport mode.'),
+        'Or uncheck "Include intercity expenses in total budget" to plan destination expenses only.'
+      ]
+    };
+  }
+
+  // Recommend mode: evaluate supported options against destination feasibility
+  let chosenOption = transportEstimate.options.find((o) =>
+    o.mode === (transportPreference === 'recommend' ? transportEstimate.recommendedMode : transportPreference)
+  );
+  let effectiveMode = chosenOption?.mode || transportEstimate.recommendedMode;
+  let updatedEstimate = transportEstimate;
+
+  if (transportPreference === 'recommend' && originalMaxBudget !== null) {
+    const supported = transportEstimate.options.filter((o) => o.available);
+    const defaultFits = chosenOption && (chosenOption.estimatedMax + minDestCost <= originalMaxBudget);
+    if (!defaultFits) {
+      // Deterministic affordability priority: train -> bus -> car -> flight, picking highest comfort/lowest cost that fits
+      const fitting = supported
+        .filter((o) => o.estimatedMax + minDestCost <= originalMaxBudget)
+        .sort((a, b) => b.estimatedMax - a.estimatedMax); // highest-tier option that still fits within complete ceiling
+      if (fitting.length > 0) {
+        chosenOption = fitting[0];
+        effectiveMode = chosenOption.mode;
+        updatedEstimate = {
+          ...transportEstimate,
+          recommendedMode: effectiveMode,
+          recommendationReason: `Selected ${effectiveMode} (${formatCost(chosenOption.estimatedMax, currCode)} reserved) so complete journey + minimum destination expenses fit within ${formatCost(originalMaxBudget, currCode)}.`,
+          estimatedMin: chosenOption.estimatedMin,
+          estimatedMax: chosenOption.estimatedMax,
+          referenceEstimate: chosenOption.referenceEstimate,
+          perPersonEstimate: chosenOption.perPersonEstimate
+        };
+      } else if (supported.length > 0) {
+        chosenOption = [...supported].sort((a, b) => a.estimatedMax - b.estimatedMax)[0];
+        effectiveMode = chosenOption.mode;
+      }
+    }
+  }
+
+  const reserved = chosenOption.estimatedMax;
+  const availDest = originalMaxBudget !== null ? originalMaxBudget - reserved : null;
+  const remainingFeas = analyzeBudgetFeasibility({
+    preferredTier,
+    maxBudget: availDest !== null ? Math.max(availDest, 0) : null,
+    travelerCount,
+    duration,
+    currency: currCode
+  });
+  const minComplete = reserved + minDestCost;
+
+  if (originalMaxBudget !== null && (availDest <= 0 || !remainingFeas.feasible)) {
+    const shortfall = Math.max(minComplete - Math.round(originalMaxBudget), 0);
+    const cheaperModes = updatedEstimate.options
+      .filter((o) => o.available && o.estimatedMax < reserved)
+      .map((o) => `${o.mode} (${formatCost(o.estimatedMax, currCode)})`);
+    return {
+      includeIntercityInBudget: true,
+      budgetScope: 'complete_journey',
+      feasible: false,
+      journeyValidationFailed: false,
+      errorType: 'budget_infeasible',
+      reason: `Complete budget (${formatCost(originalMaxBudget, currCode)}) cannot cover reserved ${effectiveMode} journey (${formatCost(reserved, currCode)}) plus minimum destination expenses (${formatCost(minDestCost, currCode)}). Minimum complete budget required: ${formatCost(minComplete, currCode)}.`,
+      minimumFeasibleCost: minComplete,
+      minimumDestinationFeasibleCost: minDestCost,
+      reservedJourneyCost: reserved,
+      shortfall,
+      originalMaxBudget,
+      availableDestinationBudget: Math.max(availDest, 0),
+      selectedTransportMode: effectiveMode,
+      transportEstimate: updatedEstimate,
+      journeyContext: {
+        includeIntercityInBudget: true,
+        originalMaxBudget,
+        reservedJourneyCost: reserved,
+        journeyEstimatedMin: chosenOption.estimatedMin,
+        journeyEstimatedMax: chosenOption.estimatedMax,
+        journeyReferenceEstimate: chosenOption.referenceEstimate,
+        journeyEstimateRange: {
+          min: chosenOption.estimatedMin,
+          max: chosenOption.estimatedMax,
+          reference: chosenOption.referenceEstimate,
+          basis: updatedEstimate.estimationBasis
+        },
+        transportPreference: effectiveMode,
+        journeyType,
+        source
+      },
+      adjustmentSuggestions: [
+        ...(cheaperModes.length > 0 ? [`Choose a cheaper supported transportation mode: ${cheaperModes.join(', ')}.`] : []),
+        `Increase maximum budget to at least ${formatCost(minComplete, currCode)}.`,
+        'Reduce trip duration or traveler count.',
+        'Exclude intercity journey expenses from the budget ceiling.'
+      ]
+    };
+  }
+
+  return {
+    includeIntercityInBudget: true,
+    budgetScope: 'complete_journey',
+    feasible: true,
+    journeyValidationFailed: false,
+    originalMaxBudget,
+    availableDestinationBudget: availDest,
+    reservedJourneyCost: reserved,
+    selectedTransportMode: effectiveMode,
+    transportEstimate: updatedEstimate,
+    journeyContext: {
+      includeIntercityInBudget: true,
+      originalMaxBudget,
+      reservedJourneyCost: reserved,
+      journeyEstimatedMin: chosenOption.estimatedMin,
+      journeyEstimatedMax: chosenOption.estimatedMax,
+      journeyReferenceEstimate: chosenOption.referenceEstimate,
+      journeyEstimateRange: {
+        min: chosenOption.estimatedMin,
+        max: chosenOption.estimatedMax,
+        reference: chosenOption.referenceEstimate,
+        basis: updatedEstimate.estimationBasis
+      },
+      transportPreference: effectiveMode,
+      journeyType,
+      source
+    }
+  };
+}
+
+const SERVICE_LABEL_TO_TIER = {
+  'essential budget guesthouse / hostel': 'floor',
+  'hostel / homestay': 'budget',
+  '3-star boutique / haveli': 'moderate',
+  '5-star resort / heritage palace': 'luxury',
+  'essential local eateries': 'floor',
+  'local dhabas & street food': 'budget',
+  'regional cafes & bistros': 'moderate',
+  'cafes & specialty bistros': 'moderate',
+  'fine dining & curations': 'luxury',
+  'fine dining & chef tastings': 'luxury',
+  'public transit / shared autos': 'floor',
+  'metro / shared autos / buses': 'budget',
+  'auto-rickshaw, metro & state bus': 'budget',
+  'private cabs / scooter rental': 'moderate',
+  'ola/uber app cabs & scooty': 'moderate',
+  'private ac chauffeur': 'luxury',
+  'private ac chauffeur vehicle': 'luxury'
+};
+
+function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR', existingComponents = null, travelerCount = 1, duration = 3) {
+  if (!effectiveChoices || typeof effectiveChoices !== 'object') return null;
+  const currCode = currency === 'USD' ? 'USD' : 'INR';
+  const stayTier = SERVICE_LABEL_TO_TIER[String(effectiveChoices.stay || '').toLowerCase()] || null;
+  const foodTier = SERVICE_LABEL_TO_TIER[String(effectiveChoices.food || '').toLowerCase()] || null;
+  const transportTier = SERVICE_LABEL_TO_TIER[String(effectiveChoices.transport || '').toLowerCase()] || null;
+  if (!stayTier || !foodTier || !transportTier) return null;
+
+  const sRates = getTierRatesForComponent(currCode, stayTier);
+  const fRates = getTierRatesForComponent(currCode, foodTier);
+  const tRates = getTierRatesForComponent(currCode, transportTier);
+  const miscBufferRatio = Math.max(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
+
+  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
+  const days = Math.max(parseInt(duration, 10) || 1, 1);
+  const nights = Math.max(days - 1, 1);
+  const roomsNeeded = Math.ceil(count / 2);
+
+  const floor = MIN_FLOOR_RATES[currCode];
+  const minStayFloor = Math.round(floor.stayPerRoomNight * roomsNeeded * nights);
+  const minFoodFloor = Math.round(floor.foodPerPersonDay * count * days);
+  const minTransportFloor = Math.round(floor.transportPerGroupDay * days);
+
+  const hasExactComp = existingComponents &&
+    Number.isFinite(Number(existingComponents.stay)) &&
+    Number.isFinite(Number(existingComponents.food)) &&
+    Number.isFinite(Number(existingComponents.transport)) &&
+    Number(existingComponents.stay) >= minStayFloor &&
+    Number(existingComponents.food) >= minFoodFloor &&
+    Number(existingComponents.transport) >= minTransportFloor;
+
+  const hasExactMisc = hasExactComp &&
+    Number.isFinite(Number(existingComponents.subtotal)) &&
+    Number(existingComponents.subtotal) > 0 &&
+    Number.isFinite(Number(existingComponents.misc)) &&
+    Number(existingComponents.misc) >= Math.round(Number(existingComponents.subtotal) * 0.05) - 1;
+  const exactMiscRatio = hasExactMisc
+    ? Number(existingComponents.misc) / Number(existingComponents.subtotal)
+    : miscBufferRatio;
+
+  return {
+    feasible: true,
+    stayTier,
+    foodTier,
+    transportTier,
+    effectiveRates: {
+      stayPerRoomNight: hasExactComp ? Number(existingComponents.stay) / (roomsNeeded * nights) : sRates.stayPerRoomNight,
+      foodPerPersonDay: hasExactComp ? Number(existingComponents.food) / (count * days) : fRates.foodPerPersonDay,
+      transportPerGroupDay: hasExactComp ? Number(existingComponents.transport) / days : tRates.transportPerGroupDay,
+      miscBufferRatio: exactMiscRatio
+    },
+    effectiveChoices: {
+      stay: effectiveChoices.stay,
+      food: effectiveChoices.food,
+      transport: effectiveChoices.transport
+    },
+    compromises: []
+  };
+}
+
 module.exports = {
   validateAndOptimizeBudget,
   calculateBudgetOnly,
   analyzeBudgetFeasibility,
   allocateAdaptiveBudget,
   allocateSelectiveEnhancedBudget,
+  buildAllocationFromEffectiveChoices,
+  resolveJourneyBudgetContext,
+  resolveJourneyBudgetContextAsync,
   parseCostString,
   parseAndValidateCost,
   formatCost,
