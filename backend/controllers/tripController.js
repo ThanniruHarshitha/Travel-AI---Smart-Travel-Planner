@@ -7,6 +7,7 @@ const { estimateIntercityTransportAsync } = require('../services/intercityTransp
 const { buildAccommodationRecommendations } = require('../services/accommodationService');
 const { finalizeItinerary } = require('../services/itineraryFinalizer');
 const { generatePackingChecklist } = require('../services/packingService');
+const { translateItineraryPresentation } = require('../services/translationService');
 
 function validateDateModeParams({ dateMode, startDate, endDate, travelMonth, duration, isNewTrip = true }) {
   const mode =
@@ -1037,6 +1038,19 @@ const recalculateBudget = async (req, res) => {
   }
 };
 
+const translateTrip = async (req, res) => {
+  try {
+    const { itinerary, summary = '', targetLanguage = 'en' } = req.body || {};
+    if (!Array.isArray(itinerary) || itinerary.length === 0) {
+      return res.status(400).json({ message: 'Valid itinerary array is required for translation.' });
+    }
+    const result = await translateItineraryPresentation({ itinerary, summary, targetLanguage });
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to translate itinerary', error: error.message });
+  }
+};
+
 module.exports = {
   generateTrip,
   refineTrip,
@@ -1046,5 +1060,6 @@ module.exports = {
   getUserTrips,
   getTripById,
   deleteTrip,
-  getWeather
+  getWeather,
+  translateTrip
 };

@@ -350,6 +350,22 @@ const TripSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: null
   },
+  completedDays: {
+    type: [Number],
+    default: []
+  },
+  adaptiveProposals: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  adaptiveAlerts: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  adaptiveRevisionHistory: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
   packingChecklist: [PackingItemSchema],
   itineraryVersion: {
     type: Number,

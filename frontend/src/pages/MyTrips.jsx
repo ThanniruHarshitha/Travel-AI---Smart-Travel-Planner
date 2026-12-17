@@ -7,6 +7,13 @@ import WeatherWidget from '../components/WeatherWidget';
 import PackingChecklist from '../components/PackingChecklist';
 import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
 import AccommodationRecommendations from '../components/AccommodationRecommendations';
+import AdaptiveTripAssistant from '../components/AdaptiveTripAssistant';
+import SafetyLocalPulse from '../components/SafetyLocalPulse';
+import LanguageSelector from '../components/LanguageSelector';
+import ProfileMenu from '../components/ProfileMenu';
+import { getRepresentativeDestinationImage } from '../utils/itineraryImages';
+import { translateTripAPI } from '../services/api';
+import { LanguageContext } from '../context/LanguageContext';
 import PrintableItinerary from '../components/PrintableItinerary';
 import {
   formatCostRange,
@@ -96,6 +103,34 @@ const MyTrips = () => {
     }
   };
 
+  const { language, t } = useContext(LanguageContext);
+  const [translatedView, setTranslatedView] = useState(null);
+  const [translating, setTranslating] = useState(false);
+
+  const handleTranslateSavedTrip = async (targetLang) => {
+    if (!selectedTrip) return;
+    if (targetLang === 'en') {
+      setTranslatedView(null);
+      return;
+    }
+    setTranslating(true);
+    try {
+      const tr = await translateTripAPI(
+        { itinerary: selectedTrip.itinerary, summary: selectedTrip.summary || '', targetLanguage: targetLang },
+        token
+      );
+      setTranslatedView(tr);
+    } catch {
+      setTranslatedView(null);
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  useEffect(() => {
+    setTranslatedView(null);
+  }, [selectedTrip?._id]);
+
   const handleShareWhatsApp = () => {
     if (!selectedTrip) return;
     const currSym = selectedTrip.estimatedCost?.currencySymbol || (selectedTrip.estimatedCost?.currency === 'USD' ? '$' : '₹');
@@ -167,7 +202,7 @@ const MyTrips = () => {
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
-                Home
+                {t('nav.home', 'Home')}
               </button>
             </li>
             <li>
@@ -176,7 +211,34 @@ const MyTrips = () => {
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
-                Plan Trip
+                {t('nav.planTrip', 'Plan Trip')}
+              </button>
+            </li>
+            <li>
+              <button 
+                onClick={() => navigate('/explore-destinations')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                {t('nav.explore', 'Explore')}
+              </button>
+            </li>
+            <li>
+              <button 
+                onClick={() => navigate('/travel-search')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                {t('nav.search', 'Search')}
+              </button>
+            </li>
+            <li>
+              <button 
+                onClick={() => navigate('/group-trips')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                {t('nav.groupTrips', 'Group Trips')}
               </button>
             </li>
             <li>
@@ -185,9 +247,11 @@ const MyTrips = () => {
                 className="nav-link active"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
               >
-                My Trips
+                {t('nav.myTrips', 'My Trips')}
               </button>
             </li>
+            <li><LanguageSelector /></li>
+            <li><ProfileMenu /></li>
             <li>
               <button 
                 onClick={handleLogout} 
@@ -333,9 +397,44 @@ const MyTrips = () => {
                 )}
               </div>
 
-              {selectedTrip.summary && (
-                <p className="itinerary-summary">{selectedTrip.summary}</p>
+              {(translatedView?.summary || selectedTrip.summary) && (
+                <p className="itinerary-summary">{translatedView?.summary || selectedTrip.summary}</p>
               )}
+
+              {/* Representative Destination Image & Optional Presentation Translation */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.85rem' }}>
+                {(() => {
+                  const media = getRepresentativeDestinationImage(selectedTrip.destination);
+                  if (!media) return <span />;
+                  return (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '0.4rem 0.65rem' }}>
+                      <img src={media.url} alt={media.caption} loading="lazy" style={{ width: '56px', height: '40px', objectFit: 'cover', borderRadius: '6px' }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                      <div style={{ fontSize: '0.73rem', color: '#475569' }}>
+                        <strong>{media.caption}</strong> (Representative photo • {media.attribution}, {media.license})
+                      </div>
+                    </div>
+                  );
+                })()}
+                <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.75rem', color: '#64748B' }}>View Itinerary In:</span>
+                  {['en', 'hi', 'te'].map((lng) => (
+                    <button
+                      key={lng}
+                      type="button"
+                      disabled={translating}
+                      onClick={() => handleTranslateSavedTrip(lng)}
+                      style={{
+                        padding: '0.22rem 0.55rem', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer',
+                        border: '1px solid #CBD5E1',
+                        background: (translatedView?.language || 'en') === lng ? '#0F766E' : '#fff',
+                        color: (translatedView?.language || 'en') === lng ? '#fff' : '#334155'
+                      }}
+                    >
+                      {lng.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Estimated Cost Breakdown */}
               {selectedTrip.estimatedCost && (
@@ -383,6 +482,22 @@ const MyTrips = () => {
               token={token}
             />
 
+            <AdaptiveTripAssistant
+              trip={selectedTrip}
+              token={token}
+              onTripUpdated={(updated) => {
+                setSelectedTrip(updated);
+                setTrips((prev) => prev.map((t) => (t._id === updated._id ? updated : t)));
+              }}
+            />
+
+            <SafetyLocalPulse
+              destination={selectedTrip.destination}
+              country={selectedTrip.country || 'India'}
+              weather={selectedTrip.weatherSnapshot || null}
+              itinerary={selectedTrip.itinerary || []}
+            />
+
             {/* Information Sources & Citations if present */}
             {Array.isArray(selectedTrip.sources) && selectedTrip.sources.length > 0 && (
               <div className="grounding-sources-section">
@@ -409,10 +524,15 @@ const MyTrips = () => {
             )}
 
             {/* Day Selector Navigation */}
-            {selectedTrip.itinerary && selectedTrip.itinerary.length > 0 && (
+            {(translatedView?.itinerary || selectedTrip.itinerary) && (translatedView?.itinerary || selectedTrip.itinerary).length > 0 && (
               <div style={{ marginTop: '2rem' }}>
+                {translatedView?.fallbackUsed && translatedView?.message && (
+                  <div style={{ fontSize: '0.76rem', color: '#B45309', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '8px', padding: '0.4rem 0.7rem', marginBottom: '0.75rem' }}>
+                    {translatedView.message}
+                  </div>
+                )}
                 <div className="days-nav">
-                  {selectedTrip.itinerary.map((dayPlan) => (
+                  {(translatedView?.itinerary || selectedTrip.itinerary).map((dayPlan) => (
                     <button
                       key={dayPlan.day}
                       className={`day-tab-btn ${activeDay === dayPlan.day ? 'active' : ''}`}
@@ -430,7 +550,7 @@ const MyTrips = () => {
                 </div>
 
                 {/* Day Details */}
-                {selectedTrip.itinerary.map((dayPlan) => {
+                {(translatedView?.itinerary || selectedTrip.itinerary).map((dayPlan) => {
                   const isVisibleOnScreen = activeDay === 'all' || activeDay === dayPlan.day;
                   const cleanTitle = dayPlan.title ? dayPlan.title.replace(/^Day\s*\d+\s*:\s*/i, '') : dayPlan.theme;
 

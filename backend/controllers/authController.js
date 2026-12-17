@@ -127,8 +127,83 @@ const getUserProfile = async (req, res) => {
   }
 };
 
+// @desc    Update authenticated user profile & preferences
+// @route   PUT /api/auth/profile
+// @access  Private
+const updateUserProfile = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select('-password');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const { name, preferredLanguage, defaultCurrency, travelPreferences } = req.body || {};
+
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+        return res.status(400).json({ message: 'Display name must be 1 to 80 characters.' });
+      }
+      user.name = name.trim();
+    }
+
+    if (preferredLanguage !== undefined) {
+      if (!['en', 'hi', 'te'].includes(preferredLanguage)) {
+        return res.status(400).json({ message: 'Preferred language must be en, hi, or te.' });
+      }
+      user.preferredLanguage = preferredLanguage;
+    }
+
+    if (defaultCurrency !== undefined) {
+      if (!['INR', 'USD'].includes(defaultCurrency)) {
+        return res.status(400).json({ message: 'Default currency must be INR or USD.' });
+      }
+      user.defaultCurrency = defaultCurrency;
+    }
+
+    if (travelPreferences !== undefined) {
+      if (!travelPreferences || typeof travelPreferences !== 'object' || Array.isArray(travelPreferences)) {
+        return res.status(400).json({ message: 'Invalid travelPreferences payload.' });
+      }
+      const nextPrefs = {
+        preferredTier: user.travelPreferences?.preferredTier || 'moderate',
+        pace: user.travelPreferences?.pace || 'balanced'
+      };
+      if (travelPreferences.preferredTier !== undefined) {
+        if (!['budget', 'moderate', 'luxury'].includes(travelPreferences.preferredTier)) {
+          return res.status(400).json({ message: 'Invalid preferredTier.' });
+        }
+        nextPrefs.preferredTier = travelPreferences.preferredTier;
+      }
+      if (travelPreferences.pace !== undefined) {
+        if (!['relaxed', 'balanced', 'active'].includes(travelPreferences.pace)) {
+          return res.status(400).json({ message: 'Invalid pace.' });
+        }
+        nextPrefs.pace = travelPreferences.pace;
+      }
+      user.travelPreferences = nextPrefs;
+    }
+
+    const saved = await user.save();
+    return res.status(200).json({
+      success: true,
+      user: {
+        _id: saved._id,
+        name: saved.name,
+        email: saved.email,
+        preferredLanguage: saved.preferredLanguage,
+        defaultCurrency: saved.defaultCurrency,
+        travelPreferences: saved.travelPreferences
+      }
+    });
+  } catch (error) {
+    console.error('Update profile error:', error);
+    return res.status(500).json({ message: 'Server error during profile update' });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   getUserProfile,
+  updateUserProfile,
 };

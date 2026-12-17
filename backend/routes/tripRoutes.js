@@ -8,7 +8,8 @@ const {
   updateTrip,
   getUserTrips,
   getTripById,
-  deleteTrip
+  deleteTrip,
+  translateTrip
 } = require('../controllers/tripController');
 const { protect } = require('../middleware/authMiddleware');
 
@@ -18,6 +19,7 @@ router.use(protect);
 router.post('/generate', generateTrip);
 router.post('/refine', refineTrip);
 router.post('/recalculate-budget', recalculateBudget);
+router.post('/translate', translateTrip);
 
 router.route('/')
   .post(saveTrip)

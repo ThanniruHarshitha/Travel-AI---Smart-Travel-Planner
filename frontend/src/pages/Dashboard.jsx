@@ -1,5 +1,7 @@
 import React, { useContext, useState } from 'react';
 import { AuthContext } from '../context/AuthContext';
+import LanguageSelector from '../components/LanguageSelector';
+import ProfileMenu from '../components/ProfileMenu';
 import { useNavigate } from 'react-router-dom';
 import {
   Compass,
@@ -260,6 +262,33 @@ const Dashboard = () => {
             </li>
             <li>
               <button
+                onClick={() => navigate('/explore-destinations')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Explore
+              </button>
+            </li>
+            <li>
+              <button
+                onClick={() => navigate('/travel-search')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Search
+              </button>
+            </li>
+            <li>
+              <button
+                onClick={() => navigate('/group-trips')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Group Trips
+              </button>
+            </li>
+            <li>
+              <button
                 onClick={() => navigate('/my-trips')}
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
@@ -267,6 +296,8 @@ const Dashboard = () => {
                 My Trips
               </button>
             </li>
+            <li><LanguageSelector /></li>
+            <li><ProfileMenu /></li>
             <li>
               <button
                 onClick={handleLogout}

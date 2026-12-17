@@ -288,3 +288,230 @@ export const searchHotelsAPI = async (payload, token) => {
   }
   return data;
 };
+
+// ================= GROUP TRIP APIs =================
+
+const GROUP_TRIPS_URL = `${API_BASE}/group-trips`;
+
+export const listGroupTripsAPI = async (token) => {
+  const res = await fetch(GROUP_TRIPS_URL, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to load group trips');
+  return data;
+};
+
+export const createGroupTripAPI = async (payload, token) => {
+  const res = await fetch(GROUP_TRIPS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to create group trip');
+  return data;
+};
+
+export const joinGroupTripAPI = async (inviteCode, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ inviteCode })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to join group trip');
+  return data;
+};
+
+export const getGroupTripAPI = async (id, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to fetch group trip');
+  return data;
+};
+
+export const updateGroupSettingsAPI = async (id, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update group settings');
+  return data;
+};
+
+export const updateGroupPreferencesAPI = async (id, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/preferences`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update preferences');
+  return data;
+};
+
+export const leaveGroupTripAPI = async (id, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/leave`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to leave group');
+  return data;
+};
+
+export const generateGroupProposalsAPI = async (id, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/generate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to generate proposals');
+  return data;
+};
+
+export const voteGroupProposalAPI = async (id, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/vote`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to vote');
+  return data;
+};
+
+export const mediateGroupAPI = async (id, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/mediate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to mediate preferences');
+  return data;
+};
+
+export const finalizeGroupTripAPI = async (id, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/finalize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to finalize group trip');
+  return data;
+};
+
+export const acknowledgeSafetyAlertAPI = async (groupId, alertId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/safety-alerts/${alertId}/acknowledge`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to acknowledge alert');
+  return data;
+};
+
+export const deleteGroupTripAPI = async (id, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to delete group trip');
+  return data;
+};
+
+// ================= ADAPTIVE REPLANNING APIs =================
+
+const ADAPTIVE_URL = `${API_BASE}/adaptive`;
+
+export const getAdaptiveStatusAPI = async (tripId, token) => {
+  const res = await fetch(`${ADAPTIVE_URL}/${tripId}/status`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to load adaptive status');
+  return data;
+};
+
+export const toggleCompletedDayAPI = async (tripId, day, completed, token) => {
+  const res = await fetch(`${ADAPTIVE_URL}/${tripId}/complete-day`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ day, completed })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update completed day');
+  return data;
+};
+
+export const runAdaptiveCheckAPI = async (tripId, payload, token) => {
+  const res = await fetch(`${ADAPTIVE_URL}/${tripId}/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to check trip disruptions');
+  return data;
+};
+
+export const approveAdaptiveProposalAPI = async (tripId, proposalId, token) => {
+  const res = await fetch(`${ADAPTIVE_URL}/${tripId}/proposals/${proposalId}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to approve proposal');
+  return data;
+};
+
+export const rejectAdaptiveProposalAPI = async (tripId, proposalId, token) => {
+  const res = await fetch(`${ADAPTIVE_URL}/${tripId}/proposals/${proposalId}/reject`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to reject proposal');
+  return data;
+};
+
+// ================= DESTINATION EXPLORER API =================
+
+export const recommendDestinationsAPI = async (payload, token) => {
+  const res = await fetch(`${API_BASE}/search/destinations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to load destination recommendations');
+  return data.data;
+};
+
+// ================= PROFILE & TRANSLATION APIs =================
+
+export const updateUserProfileAPI = async (payload, token) => {
+  const res = await fetch(`${AUTH_URL}/profile`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update profile');
+  return data;
+};
+
+export const translateTripAPI = async (payload, token) => {
+  const res = await fetch(`${TRIPS_URL}/translate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to translate itinerary');
+  return data.data;
+};

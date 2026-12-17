@@ -11,6 +11,9 @@ import BudgetSummaryPanel from '../components/BudgetSummaryPanel';
 import PrintableItinerary from '../components/PrintableItinerary';
 import TransportOptionsPanel from '../components/TransportOptionsPanel';
 import AccommodationRecommendations from '../components/AccommodationRecommendations';
+import SafetyLocalPulse from '../components/SafetyLocalPulse';
+import LanguageSelector from '../components/LanguageSelector';
+import ProfileMenu from '../components/ProfileMenu';
 import {
   formatCurrency,
   formatCostRange,
@@ -201,6 +204,24 @@ const TripPlanner = () => {
     travelers: false,
     budget: false
   });
+
+  // Prefill from Destination Explorer navigation state
+  useEffect(() => {
+    const prefill = location.state?.prefill;
+    if (!prefill) return;
+    if (prefill.source !== undefined) setSource(prefill.source);
+    if (prefill.destination) setDestination(prefill.destination);
+    if (prefill.duration) setDuration(Number(prefill.duration));
+    if (prefill.maxBudget !== undefined) setMaxBudget(String(prefill.maxBudget));
+    if (prefill.currency) setCurrency(prefill.currency);
+    if (prefill.travelerCount) setTravelerCount(Number(prefill.travelerCount));
+    if (prefill.travelers) setTravelers(prefill.travelers);
+    if (Array.isArray(prefill.interests) && prefill.interests.length > 0) setInterests(prefill.interests);
+    if (prefill.transportPreference) setTransportPreference(prefill.transportPreference);
+    if (prefill.includeIntercityInBudget !== undefined) setIncludeIntercityInBudget(Boolean(prefill.includeIntercityInBudget));
+    if (prefill.dateMode) setDateMode(prefill.dateMode);
+    if (prefill.travelMonth) setTravelMonth(prefill.travelMonth);
+  }, [location.state]);
 
   // Natural language prompt parsing engine
   const parseNaturalPrompt = (text) => {
@@ -862,6 +883,33 @@ const TripPlanner = () => {
             </li>
             <li>
               <button 
+                onClick={() => navigate('/explore-destinations')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Explore
+              </button>
+            </li>
+            <li>
+              <button 
+                onClick={() => navigate('/travel-search')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Search
+              </button>
+            </li>
+            <li>
+              <button 
+                onClick={() => navigate('/group-trips')}
+                className="nav-link"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Group Trips
+              </button>
+            </li>
+            <li>
+              <button 
                 onClick={() => navigate('/my-trips')}
                 className="nav-link"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
@@ -869,6 +917,8 @@ const TripPlanner = () => {
                 My Trips
               </button>
             </li>
+            <li><LanguageSelector /></li>
+            <li><ProfileMenu /></li>
             <li>
               <button 
                 onClick={handleLogout} 
@@ -2124,6 +2174,13 @@ const TripPlanner = () => {
                 startDate={dualPlanData.startDate || (dateMode === 'exact' ? startDate : null)}
                 endDate={dualPlanData.endDate || (dateMode === 'exact' ? endDate : null)}
                 token={token}
+              />
+
+              <SafetyLocalPulse
+                destination={currentPlan.destination || dualPlanData.destination}
+                country={dualPlanData.country || currentPlan.country || 'India'}
+                weather={dualPlanData.weatherSnapshot || null}
+                itinerary={currentPlan.itinerary || []}
               />
             </div>
 

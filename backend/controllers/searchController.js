@@ -1,5 +1,6 @@
 const { searchSerpApi } = require('../services/travelSearchService');
 const { estimateIntercityTransportAsync } = require('../services/intercityTransportService');
+const { recommendDestinations } = require('../services/destinationRecommendationService');
 
 const isValidDate = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -280,4 +281,14 @@ const searchHotels = async (req, res) => {
   }
 };
 
-module.exports = { searchFlights, searchHotels, estimateTransport };
+const recommendDestinationsHandler = async (req, res) => {
+  try {
+    const result = await recommendDestinations(req.body || {});
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    console.error('Destination recommendation failed:', error.message);
+    return res.status(500).json({ message: 'Failed to recommend destinations', error: error.message });
+  }
+};
+
+module.exports = { searchFlights, searchHotels, estimateTransport, recommendDestinationsHandler };

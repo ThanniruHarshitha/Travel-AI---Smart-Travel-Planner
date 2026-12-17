@@ -19,6 +19,20 @@ const UserSchema = new mongoose.Schema({
     required: [true, 'Password is required'],
     minlength: [6, 'Password must be at least 6 characters']
   },
+  preferredLanguage: {
+    type: String,
+    enum: ['en', 'hi', 'te'],
+    default: 'en'
+  },
+  defaultCurrency: {
+    type: String,
+    enum: ['INR', 'USD'],
+    default: 'INR'
+  },
+  travelPreferences: {
+    preferredTier: { type: String, enum: ['budget', 'moderate', 'luxury'], default: 'moderate' },
+    pace: { type: String, enum: ['relaxed', 'balanced', 'active'], default: 'balanced' }
+  },
   createdAt: {
     type: Date,
     default: Date.now
