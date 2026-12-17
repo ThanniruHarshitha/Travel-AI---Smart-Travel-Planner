@@ -123,6 +123,12 @@ const AdaptiveTripAssistant = ({ trip, token, onTripUpdated }) => {
         </button>
       </div>
 
+      {trip.dateMode !== 'exact' && (
+        <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', borderRadius: '10px', padding: '0.55rem 0.8rem', fontSize: '0.8rem', marginBottom: '0.85rem' }}>
+          Live 5-day weather disruption forecasts are unavailable when travel dates are undecided or month-only. You can still report local closures or test weather-simulation scenarios below.
+        </div>
+      )}
+
       {/* Day Progress Lock Controls */}
       <div style={{ marginBottom: '0.9rem' }}>
         <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '0.4rem' }}>

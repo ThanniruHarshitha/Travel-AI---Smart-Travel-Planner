@@ -99,14 +99,46 @@ const SafetyAlertSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   userName: { type: String, required: true },
   type: { type: String, enum: ['check-in', 'sos'], required: true },
+  status: { type: String, enum: ['active', 'stopped', 'expired', 'resolved'], default: 'active' },
+  isLive: { type: Boolean, default: false },
   place: { type: String, required: true, maxlength: 160 },
   note: { type: String, default: '', maxlength: 300 },
   coordinates: {
     lat: { type: Number, default: null },
     lng: { type: Number, default: null }
   },
+  accuracy: { type: Number, default: null },
+  lastUpdatedAt: { type: Date, default: null },
+  expiresAt: { type: Date, default: null },
+  stoppedAt: { type: Date, default: null },
+  resolvedAt: { type: Date, default: null },
+  coordinatesRedacted: { type: Boolean, default: false },
+  coordinateExpiresAt: { type: Date, default: null },
   acknowledgedBy: { type: [mongoose.Schema.Types.ObjectId], default: [] },
   createdAt: { type: Date, default: Date.now }
+}, { _id: false });
+
+const ChangeRequestSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  userName: { type: String, required: true },
+  targetDay: { type: Number, required: true, min: 1, max: 14 },
+  targetActivityId: { type: String, default: null },
+  targetActivityTitle: { type: String, default: '', maxlength: 160 },
+  requestType: {
+    type: String,
+    enum: ['interested', 'not_interested', 'request_alternative', 'prefer_rest', 'different_pace', 'accessibility'],
+    required: true
+  },
+  preferredInterests: { type: [String], default: [] },
+  mustVisit: { type: [String], default: [] },
+  preferredPace: { type: String, enum: ['relaxed', 'balanced', 'active', null], default: null },
+  reason: { type: String, default: '', maxlength: 400 },
+  maxAdditionalExpense: { type: Number, min: 0, default: 0 },
+  status: { type: String, enum: ['pending', 'addressed', 'withdrawn'], default: 'pending' },
+  itineraryVersion: { type: Number, default: 1 },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
 }, { _id: false });
 
 const GroupTripSchema = new mongoose.Schema({
@@ -240,6 +272,34 @@ const GroupTripSchema = new mongoose.Schema({
   },
   safetyAlerts: {
     type: [SafetyAlertSchema],
+    default: []
+  },
+  changeRequests: {
+    type: [ChangeRequestSchema],
+    default: []
+  },
+  subgroupPlans: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  itineraryVersion: {
+    type: Number,
+    default: 1
+  },
+  completedDays: {
+    type: [Number],
+    default: []
+  },
+  adaptiveProposals: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  adaptiveAlerts: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  adaptiveRevisionHistory: {
+    type: [mongoose.Schema.Types.Mixed],
     default: []
   },
   finalizedTripId: {

@@ -38,7 +38,11 @@ const PrintableItinerary = ({
     : rel === 'family'
     ? `${count} family travelers`
     : `${count} travelers (${rel})`;
-  const planLabel = planType === 'enhanced'
+  const isGroupPlan = Boolean(plan.groupSnapshot) || rel === 'group';
+  const gs = plan.groupSnapshot || null;
+  const planLabel = isGroupPlan
+    ? `Finalized Group Travel Plan${gs?.itineraryVersion ? ` (v${gs.itineraryVersion})` : ''}`
+    : planType === 'enhanced'
     ? (plan.budget === 'luxury' ? 'Luxury Alternative' : 'Enhanced Travel Plan')
     : 'Primary Travel Plan';
 
@@ -62,6 +66,7 @@ const PrintableItinerary = ({
 
       {/* Trip Metadata */}
       <div className="print-meta-row">
+        {gs?.groupName && <span><strong>Group:</strong> {gs.groupName}</span>}
         <span><strong>Duration:</strong> {plan.duration} {plan.duration === 1 ? 'Day' : 'Days'}</span>
         <span><strong>Travelers:</strong> {travelerLabel}</span>
         {plan.transportPreference && (
@@ -70,9 +75,14 @@ const PrintableItinerary = ({
           </span>
         )}
         <span><strong>Budget Tier:</strong> {(plan.budget || 'moderate').toUpperCase()}</span>
-        {isValidFiniteNumber(maxBudget) && maxBudget > 0 && (
-          <span><strong>Max Budget:</strong> {formatCurrency(maxBudget, curr)}</span>
-        )}
+        <span>
+          <strong>Max Budget:</strong>{' '}
+          {isValidFiniteNumber(maxBudget) && maxBudget > 0
+            ? formatCurrency(maxBudget, curr)
+            : gs?.budgetAllocation?.memberShares?.some((s) => s.budgetCap)
+            ? 'Individual Member Caps Enforced'
+            : 'Uncapped (No maximum budget)'}
+        </span>
         {startDate && (
           <span><strong>Dates:</strong> {new Date(startDate).toLocaleDateString()}{endDate ? ` – ${new Date(endDate).toLocaleDateString()}` : ''}</span>
         )}
@@ -90,8 +100,45 @@ const PrintableItinerary = ({
         <h2 className="print-section-title">Budget Summary &amp; Expense Breakdown</h2>
         <div className="print-budget-status">
           <strong>Scope:</strong> {ec.budgetScope === 'complete_journey' ? 'Complete Journey (Intercity + Destination)' : 'Destination Expenses Only'} •{' '}
-          <strong>Status:</strong> {statusInfo.title} — {statusInfo.message}
+          <strong>Status:</strong>{' '}
+          {isGroupPlan && gs?.budgetAllocation
+            ? (gs.budgetAllocation.isGroupFeasible ? 'Within Individual Member Caps' : 'Exceeds Member Budget Cap')
+            : `${statusInfo.title} — ${statusInfo.message}`}
         </div>
+        {isGroupPlan && gs?.budgetAllocation?.memberShares && (
+          <div style={{ marginTop: '0.5rem', marginBottom: '0.65rem', fontSize: '9.5pt' }}>
+            <strong>Member Budget Caps &amp; Reconciled Allocations:</strong>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.35rem', marginTop: '0.3rem' }}>
+              {gs.budgetAllocation.memberShares.map((ms, i) => (
+                <div key={ms.user || i} style={{ border: '1px solid #CBD5E1', borderRadius: '6px', padding: '0.3rem 0.5rem' }}>
+                  <strong>{ms.name}:</strong> {formatCurrency(ms.allocatedShare, curr)}
+                  {ms.budgetCap ? ` / Cap ${formatCurrency(ms.budgetCap, curr)}` : ' (No cap)'}
+                  {ms.withinBudgetCap === false ? ' — Exceeds Cap' : ''}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {isGroupPlan && gs?.fairness && (
+          <div style={{ marginBottom: '0.65rem', fontSize: '9.5pt' }}>
+            <strong>Fairness Summary:</strong> Avg {gs.fairness.averageSatisfaction}/100 • Min {gs.fairness.minimumSatisfaction}/100 ({gs.fairness.formula})
+          </div>
+        )}
+        {isGroupPlan && Array.isArray(gs?.subgroupPlans) && gs.subgroupPlans.length > 0 && (
+          <div style={{ marginBottom: '0.65rem', fontSize: '9.5pt' }}>
+            <strong>Approved Subgroup Assignments &amp; Regroup Points:</strong>
+            {gs.subgroupPlans.map((sp, idx) => (
+              <div key={idx} style={{ marginTop: '0.25rem', paddingLeft: '0.5rem', borderLeft: '2px solid #0F766E' }}>
+                <div><strong>Day {sp.day} ({sp.intervalLabel}):</strong> Regroup at {sp.regroupLocation} by {sp.regroupTime}</div>
+                {(sp.subgroups || []).map((sg, sIdx) => (
+                  <div key={sIdx}>
+                    • {sg.label} ({(sg.memberNames || []).join(', ')}): {(sg.activities || []).map((a) => a.title).join(', ')} — Share {formatCurrency(sg.perMemberShare || 0, curr)}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="print-cost-grid">
           <div className="print-cost-box">
             <div className="print-cost-label">
@@ -273,7 +320,11 @@ const PrintableItinerary = ({
                 <div key={idx} className="print-activity-card">
                   <div className="print-act-top">
                     <span><strong>[{act.time}] {cleanActTitle}</strong></span>
-                    <span className="print-act-cost">{formatActivityCostLabel(act, curr)}</span>
+                    <span className="print-act-cost">
+                      {(act.type === 'meal' || /\b(breakfast|lunch|dinner|local transport|check-in|check-out)\b/i.test(`${act.title || ''} ${act.description || ''}`))
+                        ? 'Included in food/transport allocation'
+                        : formatActivityCostLabel(act, curr)}
+                    </span>
                   </div>
                   {act.location && <div className="print-act-loc">Location: {act.location}</div>}
                   <div className="print-act-desc">{act.description}</div>

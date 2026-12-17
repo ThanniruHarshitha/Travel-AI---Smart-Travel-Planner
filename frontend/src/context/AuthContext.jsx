@@ -16,10 +16,12 @@ export const AuthProvider = ({ children }) => {
           setUser(profile);
         } catch (error) {
           console.error('Session restoration failed:', error.message);
-          // Token is invalid/expired, clean up
-          localStorage.removeItem('token');
-          setToken(null);
-          setUser(null);
+          // Only clear stored token when explicitly rejected as unauthorized (401/403)
+          if (error?.status === 401 || error?.status === 403) {
+            localStorage.removeItem('token');
+            setToken(null);
+            setUser(null);
+          }
         }
       }
       setLoading(false);
@@ -29,35 +31,21 @@ export const AuthProvider = ({ children }) => {
   }, [token]);
 
   const login = async (email, password) => {
-    setLoading(true);
-    try {
-      const data = await loginUserAPI({ email, password });
-      localStorage.setItem('token', data.token);
-      setToken(data.token);
-      setUser(data.user);
-      return data.user;
-    } catch (error) {
-      throw error;
-    } finally {
-      setLoading(false);
-    }
+    const data = await loginUserAPI({ email, password });
+    localStorage.setItem('token', data.token);
+    setToken(data.token);
+    setUser(data.user);
+    return data.user;
   };
 
   const register = async (name, email, password, confirmPassword) => {
-    setLoading(true);
-    try {
-      const data = await registerUserAPI({ name, email, password, confirmPassword });
-      if (data.token) {
-        localStorage.setItem('token', data.token);
-        setToken(data.token);
-        setUser(data.user);
-      }
-      return data;
-    } catch (error) {
-      throw error;
-    } finally {
-      setLoading(false);
+    const data = await registerUserAPI({ name, email, password, confirmPassword });
+    if (data.token) {
+      localStorage.setItem('token', data.token);
+      setToken(data.token);
+      setUser(data.user);
     }
+    return data;
   };
 
   const logout = () => {

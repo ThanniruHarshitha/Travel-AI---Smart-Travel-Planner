@@ -1,6 +1,7 @@
 import React, { useContext, useState } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import LanguageSelector from '../components/LanguageSelector';
+import NotificationBell from '../components/NotificationBell';
 import ProfileMenu from '../components/ProfileMenu';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -63,7 +64,7 @@ const topDestinations = [
     duration: 3,
     vibe: 'Forts & Heritage',
     highlights: 'Amber Fort, Hawa Mahal, Nahargarh sunset & authentic Dal Baati Churma.',
-    image: 'https://images.unsplash.com/photo-1599661046289-e31897846e41?auto=format&fit=crop&w=900&q=80'
+    image: 'https://images.unsplash.com/photo-1477587458883-47145ed94245?auto=format&fit=crop&w=900&q=80'
   },
   {
     id: 'ladakh',
@@ -83,7 +84,7 @@ const topDestinations = [
     duration: 3,
     vibe: 'Ghats & Mysticism',
     highlights: 'Ganga Maha Aarti at Dashashwamedh, Kashi Vishwanath & sunrise boat rides.',
-    image: 'https://images.unsplash.com/photo-1561361513-2d000a50f0dc?auto=format&fit=crop&w=900&q=80'
+    image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Dasaswamedh_ghat-varanasi_india-andres_larin.jpg/960px-Dasaswamedh_ghat-varanasi_india-andres_larin.jpg'
   }
 ];
 
@@ -155,7 +156,8 @@ const Dashboard = () => {
       icon: <Map className="text-amber-500" size={24} />,
       badge: 'AI Powered (₹)',
       active: true,
-      route: '/plan-trip'
+      route: '/plan-trip',
+      actionLabel: 'Start Planner'
     },
     {
       id: 'explore',
@@ -164,7 +166,8 @@ const Dashboard = () => {
       icon: <Globe className="text-sky-400" size={24} />,
       badge: 'Curated Hubs',
       active: true,
-      action: 'scrollToDestinations'
+      route: '/explore-destinations',
+      actionLabel: 'Open Explorer'
     },
     {
       id: 'budget',
@@ -173,7 +176,8 @@ const Dashboard = () => {
       icon: <Coins className="text-emerald-400" size={24} />,
       badge: 'Live ₹ Estimator',
       active: true,
-      action: 'scrollToEstimator'
+      route: '/plan-trip',
+      actionLabel: 'Optimize Budget'
     },
     {
       id: 'weather',
@@ -182,7 +186,8 @@ const Dashboard = () => {
       icon: <CloudSun className="text-amber-400" size={24} />,
       badge: 'Live Radar & Advisory',
       active: true,
-      route: '/plan-trip'
+      route: '/plan-trip',
+      actionLabel: 'Check Weather'
     },
     {
       id: 'packing',
@@ -191,30 +196,24 @@ const Dashboard = () => {
       icon: <Briefcase className="text-indigo-400" size={24} />,
       badge: 'Smart Checklist',
       active: true,
-      route: '/plan-trip'
+      route: '/plan-trip',
+      actionLabel: 'Build Checklist'
     },
     {
       id: 'booking',
       title: 'Flights & Hotels',
-      description: 'Quickly access verified booking links for IRCTC trains, Google Flights, and hotels for your planned trips.',
+      description: 'Search live flights, hotels, and intercity train or bus estimates for your upcoming journeys.',
       icon: <Plane className="text-rose-400" size={24} />,
-      badge: 'Booking Hub',
+      badge: 'Travel Search',
       active: true,
-      action: 'openBookingHub'
+      route: '/travel-search',
+      actionLabel: 'Search Travel'
     },
   ];
 
   const handleModuleClick = (mod) => {
     if (mod.route) {
       navigate(mod.route);
-    } else if (mod.action === 'scrollToDestinations') {
-      const el = document.getElementById('popular-destinations');
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
-    } else if (mod.action === 'scrollToEstimator') {
-      const el = document.getElementById('budget-estimator');
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
-    } else if (mod.action === 'openBookingHub') {
-      window.open('https://www.google.com/travel/flights', '_blank');
     }
   };
 
@@ -297,6 +296,7 @@ const Dashboard = () => {
               </button>
             </li>
             <li><LanguageSelector /></li>
+            <li><NotificationBell /></li>
             <li><ProfileMenu /></li>
             <li>
               <button
@@ -316,16 +316,11 @@ const Dashboard = () => {
       {/* Main Content */}
       <main className="dashboard-main">
         {/* ================= HERO BANNER ================= */}
-        <section
-          className="dashboard-hero"
-          style={{
-            backgroundImage: `url('https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=1600&q=80')`
-          }}
-        >
+        <section className="dashboard-hero">
           <div className="hero-overlay"></div>
           <div className="hero-content">
             <div className="hero-badge-tag">
-              <Sparkles size={14} color="#FF8A3D" />
+              <Sparkles size={14} color="#FDE68A" />
               <span>Smart Travel Planner • Bharat Edition</span>
             </div>
 
@@ -398,8 +393,8 @@ const Dashboard = () => {
                       {mod.badge}
                     </span>
                     {mod.active && (
-                      <span style={{ color: accent.color, display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.85rem', fontWeight: 600 }}>
-                        Explore <ArrowRight size={14} />
+                      <span style={{ color: accent.color, display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.85rem', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {mod.actionLabel || 'Open'} <ArrowRight size={14} />
                       </span>
                     )}
                   </div>
@@ -461,7 +456,7 @@ const Dashboard = () => {
               >
                 <div className="dest-top-badges">
                   <span className="dest-vibe-tag">{dest.vibe}</span>
-                  <span className="dest-price-badge">Starting at {dest.price}</span>
+                  <span className="dest-price-badge">Illustrative from {dest.price}</span>
                 </div>
 
                 <div className="dest-content">
@@ -485,8 +480,8 @@ const Dashboard = () => {
         <section id="budget-estimator">
           <div className="section-header-row">
             <div>
-              <h2 className="section-title">Weekend Getaway Estimator</h2>
-              <p className="section-desc">Drag your target budget to see what adventures are possible</p>
+              <h2 className="section-title">Weekend Getaway Estimator (Illustrative)</h2>
+              <p className="section-desc">Drag your target budget to preview illustrative weekend options (actual trip costs depend on travelers, dates, and transport)</p>
             </div>
           </div>
 

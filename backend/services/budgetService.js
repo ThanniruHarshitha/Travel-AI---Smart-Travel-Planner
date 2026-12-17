@@ -490,7 +490,7 @@ function getServiceLabel(component, tierName) {
   const labels = {
     stay: {
       luxury: '5-Star Resort / Heritage Palace',
-      moderate: '3-Star Boutique / Haveli',
+      moderate: '3-Star Boutique / Comfort Hotel',
       budget: 'Hostel / Homestay',
       floor: 'Essential Budget Guesthouse / Hostel'
     },
@@ -956,7 +956,7 @@ function validateAndOptimizeBudget({
     (normalizedTier === 'luxury'
       ? '5-Star Resort / Heritage Palace'
       : normalizedTier === 'moderate'
-      ? '3-Star Boutique / Haveli'
+      ? '3-Star Boutique / Comfort Hotel'
       : 'Hostel / Homestay');
   const foodLabel =
     allocation?.effectiveChoices?.food ||
@@ -1156,7 +1156,7 @@ function validateAndOptimizeBudget({
     : reservedJourneyCost;
   const completeEstimatedMin = includeIntercity ? journeyMin + destinationMin : null;
 
-  if (includeIntercity && originalMaxBudget) {
+  if (includeIntercity && originalMaxBudget && parsedMaxBudget !== null) {
     if (completeEstimatedTotal <= originalMaxBudget) {
       isBudgetFeasible = true;
       isBudgetValidated = true;
@@ -1600,6 +1600,7 @@ const SERVICE_LABEL_TO_TIER = {
   'essential budget guesthouse / hostel': 'floor',
   'hostel / homestay': 'budget',
   '3-star boutique / haveli': 'moderate',
+  '3-star boutique / comfort hotel': 'moderate',
   '5-star resort / heritage palace': 'luxury',
   'essential local eateries': 'floor',
   'local dhabas & street food': 'budget',
@@ -1616,7 +1617,7 @@ const SERVICE_LABEL_TO_TIER = {
   'private ac chauffeur vehicle': 'luxury'
 };
 
-function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR', existingComponents = null, travelerCount = 1, duration = 3) {
+function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR', _existingComponents = null, _travelerCount = 1, _duration = 3) {
   if (!effectiveChoices || typeof effectiveChoices !== 'object') return null;
   const currCode = currency === 'USD' ? 'USD' : 'INR';
   const stayTier = SERVICE_LABEL_TO_TIER[String(effectiveChoices.stay || '').toLowerCase()] || null;
@@ -1629,49 +1630,18 @@ function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR',
   const tRates = getTierRatesForComponent(currCode, transportTier);
   const miscBufferRatio = Math.max(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
 
-  const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
-  const days = Math.max(parseInt(duration, 10) || 1, 1);
-  const nights = Math.max(days - 1, 1);
-  const roomsNeeded = Math.ceil(count / 2);
-
-  const floor = MIN_FLOOR_RATES[currCode];
-  const minStayForClaimedTier = stayTier === 'floor' || stayTier === 'budget'
-    ? Math.round(floor.stayPerRoomNight * roomsNeeded * nights)
-    : Math.round(sRates.stayPerRoomNight * roomsNeeded * nights);
-  const minFoodForClaimedTier = foodTier === 'floor' || foodTier === 'budget'
-    ? Math.round(floor.foodPerPersonDay * count * days)
-    : Math.round(fRates.foodPerPersonDay * count * days);
-  const minTransportForClaimedTier = transportTier === 'floor' || transportTier === 'budget'
-    ? Math.round(floor.transportPerGroupDay * days)
-    : Math.round(tRates.transportPerGroupDay * days);
-
-  const hasExactComp = existingComponents &&
-    Number.isFinite(Number(existingComponents.stay)) &&
-    Number.isFinite(Number(existingComponents.food)) &&
-    Number.isFinite(Number(existingComponents.transport)) &&
-    Number(existingComponents.stay) >= minStayForClaimedTier &&
-    Number(existingComponents.food) >= minFoodForClaimedTier &&
-    Number(existingComponents.transport) >= minTransportForClaimedTier;
-
-  const hasExactMisc = hasExactComp &&
-    Number.isFinite(Number(existingComponents.subtotal)) &&
-    Number(existingComponents.subtotal) > 0 &&
-    Number.isFinite(Number(existingComponents.misc)) &&
-    Number(existingComponents.misc) >= Math.round(Number(existingComponents.subtotal) * 0.05) - 1;
-  const exactMiscRatio = hasExactMisc
-    ? Number(existingComponents.misc) / Number(existingComponents.subtotal)
-    : miscBufferRatio;
-
+  // Always derive authoritative rates strictly from server-side canonical tier tables;
+  // never trust client-supplied component amounts even within global min/max bounds.
   return {
     feasible: true,
     stayTier,
     foodTier,
     transportTier,
     effectiveRates: {
-      stayPerRoomNight: hasExactComp ? Number(existingComponents.stay) / (roomsNeeded * nights) : sRates.stayPerRoomNight,
-      foodPerPersonDay: hasExactComp ? Number(existingComponents.food) / (count * days) : fRates.foodPerPersonDay,
-      transportPerGroupDay: hasExactComp ? Number(existingComponents.transport) / days : tRates.transportPerGroupDay,
-      miscBufferRatio: exactMiscRatio
+      stayPerRoomNight: sRates.stayPerRoomNight,
+      foodPerPersonDay: fRates.foodPerPersonDay,
+      transportPerGroupDay: tRates.transportPerGroupDay,
+      miscBufferRatio
     },
     effectiveChoices: {
       stay: effectiveChoices.stay,

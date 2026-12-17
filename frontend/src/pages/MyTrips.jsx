@@ -10,8 +10,9 @@ import AccommodationRecommendations from '../components/AccommodationRecommendat
 import AdaptiveTripAssistant from '../components/AdaptiveTripAssistant';
 import SafetyLocalPulse from '../components/SafetyLocalPulse';
 import LanguageSelector from '../components/LanguageSelector';
+import NotificationBell from '../components/NotificationBell';
 import ProfileMenu from '../components/ProfileMenu';
-import { getRepresentativeDestinationImage } from '../utils/itineraryImages';
+import { getRepresentativeDestinationImage, resolveDestinationImageAsync } from '../utils/itineraryImages';
 import { translateTripAPI } from '../services/api';
 import { LanguageContext } from '../context/LanguageContext';
 import PrintableItinerary from '../components/PrintableItinerary';
@@ -42,6 +43,49 @@ import {
   Globe,
   ExternalLink
 } from 'lucide-react';
+
+const DestinationCoverBanner = ({ destination, country }) => {
+  const [media, setMedia] = useState(() => getRepresentativeDestinationImage(destination));
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setImgFailed(false);
+    const sync = getRepresentativeDestinationImage(destination);
+    setMedia(sync);
+    if (!sync && destination) {
+      resolveDestinationImageAsync(destination).then((resolved) => {
+        if (active && resolved) setMedia(resolved);
+      });
+    }
+    return () => { active = false; };
+  }, [destination]);
+
+  return (
+    <div className="trip-card-banner">
+      {media?.url && !imgFailed && (
+        <>
+          <img
+            src={media.url}
+            alt={media.caption || `Representative view of ${destination}`}
+            loading="lazy"
+            className="trip-card-banner__img"
+            onError={() => setImgFailed(true)}
+          />
+          <div className="trip-card-banner__scrim" />
+        </>
+      )}
+      <span style={{ position: 'relative', zIndex: 1, fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(15, 23, 42, 0.62)', backdropFilter: 'blur(4px)', padding: '0.28rem 0.65rem', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.22)' }}>
+        {destination}{country ? `, ${country}` : ''}
+      </span>
+      {media?.url && !imgFailed && (
+        <span style={{ position: 'relative', zIndex: 1, fontSize: '0.64rem', background: 'rgba(15, 23, 42, 0.65)', color: '#F1F5F9', padding: '0.14rem 0.45rem', borderRadius: '6px' }}>
+          Representative • {media.attribution}
+        </span>
+      )}
+    </div>
+  );
+};
 
 const MyTrips = () => {
   const { token, logout } = useContext(AuthContext);
@@ -251,6 +295,7 @@ const MyTrips = () => {
               </button>
             </li>
             <li><LanguageSelector /></li>
+            <li><NotificationBell /></li>
             <li><ProfileMenu /></li>
             <li>
               <button 
@@ -692,11 +737,7 @@ const MyTrips = () => {
                         setActiveDay(1);
                       }}
                     >
-                      <div className="trip-card-banner">
-                        <span style={{ fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(255,255,255,0.18)', padding: '0.25rem 0.6rem', borderRadius: '999px' }}>
-                          {trip.destination}{trip.country ? `, ${trip.country}` : ''}
-                        </span>
-                      </div>
+                      <DestinationCoverBanner destination={trip.destination} country={trip.country} />
 
                       <div style={{ padding: '1.15rem 1.25rem', display: 'flex', flexDirection: 'column', flex: 1 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: '0.65rem' }}>

@@ -6,6 +6,24 @@ const { DIETARY_NEEDS } = require('../models/GroupTrip');
 const { generateGroupProposals, mediateGroupPreferences } = require('../services/groupTripService');
 const { generatePackingChecklist } = require('../services/packingService');
 const { emitGroupUpdate } = require('../sockets/groupTripSocket');
+const {
+  validateLiveLocationPayload,
+  applySosLocationUpdate,
+  transitionSosAlert,
+  isAlertExpired,
+  redactExpiredCoordinatesIfNeeded
+} = require('../services/sosLocationService');
+const {
+  VALID_REQUEST_TYPES,
+  formDeterministicSubgroups,
+  generateSubgroupItineraryContent,
+  reconcileSubgroupBudgets
+} = require('../services/subgroupService');
+const {
+  createGroupAdaptiveProposal,
+  approveGroupAdaptiveProposal
+} = require('../services/groupAdaptiveService');
+const { createNotification } = require('../services/notificationService');
 
 function generateInviteCode() {
   return crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -141,6 +159,22 @@ const getGroupTrip = async (req, res) => {
     if (!group) return res.status(404).json({ message: 'Group trip not found.' });
     if (!isMemberOf(group, req.user._id)) {
       return res.status(403).json({ message: 'Not authorized to access this group trip.' });
+    }
+    let safetyDirty = false;
+    const nowMs = Date.now();
+    for (const alert of group.safetyAlerts || []) {
+      if (alert.type === 'sos' && alert.status === 'active' && isAlertExpired(alert, nowMs)) {
+        alert.status = 'expired';
+        alert.isLive = false;
+        safetyDirty = true;
+      }
+      if (redactExpiredCoordinatesIfNeeded(alert, nowMs)) {
+        safetyDirty = true;
+      }
+    }
+    if (safetyDirty) {
+      group.markModified('safetyAlerts');
+      await group.save();
     }
     return res.status(200).json({ success: true, data: group });
   } catch (error) {
@@ -281,6 +315,39 @@ const leaveGroupTrip = async (req, res) => {
   }
 };
 
+const removeMember = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id) || !mongoose.Types.ObjectId.isValid(req.params.memberId)) {
+      return res.status(400).json({ message: 'Invalid group trip or member ID.' });
+    }
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isOrganizerOf(group, req.user._id)) {
+      return res.status(403).json({ message: 'Only the group organizer can remove members.' });
+    }
+
+    const targetId = String(req.params.memberId);
+    const targetMember = group.members.find((m) => String(m.user) === targetId);
+    if (!targetMember) {
+      return res.status(404).json({ message: 'Member not found in this group.' });
+    }
+    if (targetMember.role === 'organizer' || targetId === String(group.creator)) {
+      return res.status(400).json({ message: 'Organizer cannot be removed from the group.' });
+    }
+
+    group.members = group.members.filter((m) => String(m.user) !== targetId);
+    group.votes.recommended = group.votes.recommended.filter((v) => String(v.user) !== targetId);
+    group.votes.compromise = group.votes.compromise.filter((v) => String(v.user) !== targetId);
+    if (group.proposalVersion > 0) group.isProposalStale = true;
+    await group.save();
+
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to remove member', error: error.message });
+  }
+};
+
 const generateItinerary = async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -290,6 +357,9 @@ const generateItinerary = async (req, res) => {
     if (!group) return res.status(404).json({ message: 'Group trip not found.' });
     if (!isMemberOf(group, req.user._id)) {
       return res.status(403).json({ message: 'Not authorized for this group trip.' });
+    }
+    if (!isOrganizerOf(group, req.user._id)) {
+      return res.status(403).json({ message: 'Only the group organizer can generate group proposals.' });
     }
 
     const result = await generateGroupProposals(group);
@@ -428,7 +498,28 @@ const finalizeGroupTrip = async (req, res) => {
       generationSource: proposal.generationSource || 'procedural-fallback',
       weatherSnapshot: group.weatherSnapshot || null,
       accommodationRecommendations: proposal.accommodationRecommendations || null,
-      packingChecklist
+      packingChecklist,
+      groupSnapshot: {
+        groupName: group.name,
+        itineraryVersion: group.itineraryVersion || 1,
+        budgetAllocation: proposal.budgetAllocation || null,
+        fairness: proposal.fairness || null,
+        subgroupPlans: (group.subgroupPlans || [])
+          .filter((sp) => sp.status === 'approved')
+          .map((sp) => ({
+            day: sp.day,
+            intervalLabel: sp.intervalLabel,
+            regroupLocation: sp.regroupLocation,
+            regroupTime: sp.regroupTime,
+            subgroups: (sp.subgroups || []).map((sg) => ({
+              label: sg.label,
+              memberNames: sg.memberNames,
+              activities: sg.activities,
+              perMemberShare: sg.perMemberShare
+            })),
+            reconciliation: sp.reconciliation || null
+          }))
+      }
     });
 
     group.activeProposalKey = selectedKey;
@@ -460,10 +551,126 @@ const acknowledgeSafetyAlert = async (req, res) => {
       alert.acknowledgedBy.push(req.user._id);
       await group.save();
       emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+      if (String(alert.user) !== String(req.user._id)) {
+        createNotification({
+          userId: alert.user,
+          category: 'sos_acknowledgement',
+          severity: 'info',
+          title: 'Safety Alert Acknowledged',
+          body: `${req.user.name} acknowledged your ${alert.type.toUpperCase()} alert.`,
+          groupTripId: group._id,
+          alertId: alert.id,
+          linkPath: `/group-trips?id=${group._id}`,
+          dedupeKey: `ack:${alert.id}:${req.user._id}`
+        }).catch(() => {});
+      }
     }
     return res.status(200).json({ success: true, data: group });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to acknowledge alert', error: error.message });
+  }
+};
+
+const updateSosLocation = async (req, res) => {
+  try {
+    const validLoc = validateLiveLocationPayload({
+      ...(req.body || {}),
+      groupTripId: req.params.id,
+      alertId: req.params.alertId
+    });
+    if (validLoc.error) {
+      return res.status(400).json({ message: validLoc.error });
+    }
+    const group = await GroupTrip.findById(req.params.id);
+    const result = applySosLocationUpdate({
+      groupTrip: group,
+      alertId: req.params.alertId,
+      userId: req.user._id,
+      validLoc
+    });
+    if (result.error) {
+      if (result.expiredNow) {
+        group.markModified('safetyAlerts');
+        await group.save();
+        emitGroupUpdate(String(group._id), 'group-trip:sos-status', {
+          groupTripId: String(group._id),
+          alertId: req.params.alertId,
+          status: 'expired',
+          isLive: false
+        });
+      }
+      return res.status(result.statusCode || 400).json({ message: result.error });
+    }
+    if (!result.unchanged) {
+      group.markModified('safetyAlerts');
+      await group.save();
+      emitGroupUpdate(String(group._id), 'group-trip:sos-location', {
+        groupTripId: String(group._id),
+        alertId: req.params.alertId,
+        coordinates: result.alert.coordinates,
+        accuracy: result.alert.accuracy,
+        lastUpdatedAt: result.alert.lastUpdatedAt,
+        status: result.alert.status
+      });
+    }
+    return res.status(200).json({ success: true, unchanged: Boolean(result.unchanged), alert: result.alert, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to update SOS location', error: error.message });
+  }
+};
+
+const manageSosAlert = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid group trip ID.' });
+    }
+    const action = req.params.action;
+    if (!['stop', 'resolve', 'renew'].includes(action)) {
+      return res.status(400).json({ message: 'Unsupported SOS action.' });
+    }
+    const group = await GroupTrip.findById(req.params.id);
+    const result = transitionSosAlert({
+      groupTrip: group,
+      alertId: req.params.alertId,
+      userId: req.user._id,
+      action,
+      expiryMinutes: req.body?.expiryMinutes
+    });
+    if (result.error) {
+      return res.status(result.statusCode || 400).json({ message: result.error });
+    }
+    group.markModified('safetyAlerts');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:sos-status', {
+      groupTripId: String(group._id),
+      alertId: req.params.alertId,
+      status: result.alert.status,
+      isLive: result.alert.isLive,
+      expiresAt: result.alert.expiresAt,
+      stoppedAt: result.alert.stoppedAt,
+      resolvedAt: result.alert.resolvedAt
+    });
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    if (action === 'resolve') {
+      for (const m of group.members || []) {
+        if (String(m.user) !== String(req.user._id)) {
+          createNotification({
+            userId: m.user,
+            category: 'sos_resolution',
+            severity: 'info',
+            title: 'Group SOS Resolved',
+            body: `${req.user.name} marked the SOS alert as resolved.`,
+            groupTripId: group._id,
+            alertId: req.params.alertId,
+            linkPath: `/group-trips?id=${group._id}`,
+            dedupeKey: `sosres:${req.params.alertId}:${m.user}`
+          }).catch(() => {});
+        }
+      }
+    }
+    return res.status(200).json({ success: true, alert: result.alert, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to update SOS alert status', error: error.message });
   }
 };
 
@@ -484,6 +691,333 @@ const deleteGroupTrip = async (req, res) => {
   }
 };
 
+const submitChangeRequest = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid group trip ID.' });
+    }
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isMemberOf(group, req.user._id)) {
+      return res.status(403).json({ message: 'Not authorized for this group.' });
+    }
+    const targetDay = parseInt(req.body?.targetDay, 10);
+    if (!Number.isFinite(targetDay) || targetDay < 1 || targetDay > group.duration) {
+      return res.status(400).json({ message: 'Valid targetDay is required.' });
+    }
+    if ((group.completedDays || []).map(Number).includes(targetDay)) {
+      return res.status(400).json({ message: `Day ${targetDay} is completed and immutable.` });
+    }
+    const requestType = req.body?.requestType;
+    if (!VALID_REQUEST_TYPES.includes(requestType)) {
+      return res.status(400).json({ message: 'Invalid change request type.' });
+    }
+
+    const member = group.members.find((m) => String(m.user) === String(req.user._id));
+    const cap = Number(member?.preferences?.budgetCap);
+    const maxAdd = Math.max(Number(req.body?.maxAdditionalExpense) || 0, 0);
+    if (Number.isFinite(cap) && cap > 0 && maxAdd > cap) {
+      return res.status(400).json({ message: 'Additional expense limit cannot exceed your budget cap.' });
+    }
+
+    const item = {
+      id: require('crypto').randomUUID(),
+      user: req.user._id,
+      userName: req.user.name,
+      targetDay,
+      targetActivityId: req.body?.targetActivityId || null,
+      targetActivityTitle: String(req.body?.targetActivityTitle || '').slice(0, 160),
+      requestType,
+      preferredInterests: Array.isArray(req.body?.preferredInterests) ? req.body.preferredInterests.slice(0, 8) : [],
+      mustVisit: Array.isArray(req.body?.mustVisit) ? req.body.mustVisit.slice(0, 5) : [],
+      preferredPace: ['relaxed', 'balanced', 'active'].includes(req.body?.preferredPace) ? req.body.preferredPace : null,
+      reason: String(req.body?.reason || '').slice(0, 400),
+      maxAdditionalExpense: maxAdd,
+      status: 'pending',
+      itineraryVersion: group.itineraryVersion || 1,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+
+    group.changeRequests.unshift(item);
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    for (const m of group.members || []) {
+      if (String(m.user) !== String(req.user._id)) {
+        createNotification({
+          userId: m.user,
+          category: 'group_change_request',
+          severity: 'info',
+          title: `Change Request for Day ${targetDay}`,
+          body: `${req.user.name} submitted a ${requestType.replace(/_/g, ' ')} request.`,
+          groupTripId: group._id,
+          linkPath: `/group-trips?id=${group._id}`
+        }).catch(() => {});
+      }
+    }
+    return res.status(201).json({ success: true, request: item, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to submit change request', error: error.message });
+  }
+};
+
+const updateChangeRequest = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    const reqItem = (group.changeRequests || []).find((r) => r.id === req.params.requestId);
+    if (!reqItem) return res.status(404).json({ message: 'Change request not found.' });
+    if (String(reqItem.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the request author can edit this request.' });
+    }
+    if (reqItem.status !== 'pending') {
+      return res.status(409).json({ message: 'Only pending change requests can be edited.' });
+    }
+    if (req.body?.requestType && VALID_REQUEST_TYPES.includes(req.body.requestType)) {
+      reqItem.requestType = req.body.requestType;
+    }
+    if (req.body?.reason !== undefined) reqItem.reason = String(req.body.reason).slice(0, 400);
+    if (Array.isArray(req.body?.preferredInterests)) reqItem.preferredInterests = req.body.preferredInterests.slice(0, 8);
+    if (req.body?.preferredPace !== undefined) reqItem.preferredPace = req.body.preferredPace;
+    reqItem.updatedAt = new Date();
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, request: reqItem, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to update change request', error: error.message });
+  }
+};
+
+const withdrawChangeRequest = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    const reqItem = (group.changeRequests || []).find((r) => r.id === req.params.requestId);
+    if (!reqItem) return res.status(404).json({ message: 'Change request not found.' });
+    if (String(reqItem.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the request author can withdraw this request.' });
+    }
+    reqItem.status = 'withdrawn';
+    reqItem.updatedAt = new Date();
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to withdraw change request', error: error.message });
+  }
+};
+
+const suggestDaySubgroups = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isMemberOf(group, req.user._id)) return res.status(403).json({ message: 'Not authorized.' });
+    const day = parseInt(req.body?.day, 10) || 2;
+    if ((group.completedDays || []).map(Number).includes(day)) {
+      return res.status(400).json({ message: `Day ${day} is completed and immutable.` });
+    }
+    const activeKey = group.activeProposalKey || 'recommended';
+    const proposal = group.proposals?.[activeKey];
+    if (!proposal || !Array.isArray(proposal.itinerary)) {
+      return res.status(409).json({ message: 'Generate a group itinerary before forming subgroups.' });
+    }
+    const dayPlan = proposal.itinerary.find((d) => Number(d.day) === day) || proposal.itinerary[0];
+    const subgroups = formDeterministicSubgroups({
+      members: group.members,
+      changeRequests: group.changeRequests || [],
+      targetDay: day
+    });
+    const content = await generateSubgroupItineraryContent({
+      destination: group.destination,
+      dayPlan,
+      subgroups,
+      currency: group.currency || 'INR',
+      tier: group.budget || 'moderate'
+    });
+    const reconciliation = reconcileSubgroupBudgets({
+      groupTrip: group,
+      proposal,
+      subgroups: content.subgroups,
+      commonBefore: content.commonBefore,
+      commonAfter: content.commonAfter
+    });
+
+    const plan = {
+      id: require('crypto').randomUUID(),
+      day,
+      intervalLabel: 'Afternoon Split',
+      status: 'suggested',
+      itineraryVersion: group.itineraryVersion || 1,
+      commonBefore: content.commonBefore,
+      subgroups: content.subgroups,
+      regroupLocation: content.regroupLocation,
+      regroupTime: content.regroupTime,
+      commonAfter: content.commonAfter,
+      reconciliation,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+
+    group.subgroupPlans = [
+      plan,
+      ...(group.subgroupPlans || []).filter((p) => Number(p.day) !== day)
+    ];
+    group.markModified('subgroupPlans');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    for (const m of group.members || []) {
+      createNotification({
+        userId: m.user,
+        category: 'subgroup_assignment',
+        severity: 'info',
+        title: `Day ${day} Subgroup Suggestion Ready`,
+        body: `Review your Day ${day} subgroup assignment and budget reconciliation.`,
+        groupTripId: group._id,
+        linkPath: `/group-trips?id=${group._id}`
+      }).catch(() => {});
+    }
+    return res.status(201).json({ success: true, subgroupPlan: plan, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to generate subgroups', error: error.message });
+  }
+};
+
+const respondToSubgroupPlan = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isMemberOf(group, req.user._id)) return res.status(403).json({ message: 'Not authorized.' });
+    const responseStatus = req.body?.status;
+    if (!['accepted', 'declined', 'solo'].includes(responseStatus)) {
+      return res.status(400).json({ message: 'Response must be accepted, declined, or solo.' });
+    }
+    const plan = (group.subgroupPlans || []).find((p) => p.id === req.params.subgroupPlanId);
+    if (!plan) return res.status(404).json({ message: 'Subgroup plan not found.' });
+
+    const uid = String(req.user._id);
+    let updated = false;
+    for (const sg of plan.subgroups || []) {
+      for (const mr of sg.memberResponses || []) {
+        if (String(mr.user) === uid) {
+          mr.status = responseStatus;
+          updated = true;
+        }
+      }
+    }
+    if (!updated) return res.status(404).json({ message: 'Member assignment not found in this subgroup plan.' });
+    plan.updatedAt = new Date();
+    group.markModified('subgroupPlans');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, subgroupPlan: plan, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to respond to subgroup plan', error: error.message });
+  }
+};
+
+const approveSubgroupPlan = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isOrganizerOf(group, req.user._id)) {
+      return res.status(403).json({ message: 'Only the group organizer can approve subgroup plans.' });
+    }
+    const plan = (group.subgroupPlans || []).find((p) => p.id === req.params.subgroupPlanId);
+    if (!plan) return res.status(404).json({ message: 'Subgroup plan not found.' });
+    if (plan.reconciliation && plan.reconciliation.allWithinCap === false) {
+      return res.status(400).json({ message: 'Cannot approve subgroup plan: one or more members exceed their budget cap.' });
+    }
+    plan.status = 'approved';
+    plan.updatedAt = new Date();
+    group.markModified('subgroupPlans');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, subgroupPlan: plan, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to approve subgroup plan', error: error.message });
+  }
+};
+
+const proposeGroupAdaptiveRevision = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isMemberOf(group, req.user._id)) return res.status(403).json({ message: 'Not authorized.' });
+    const affectedDays = Array.isArray(req.body?.affectedDays) ? req.body.affectedDays.map(Number) : [2];
+    const proposal = createGroupAdaptiveProposal({
+      groupTrip: group,
+      affectedDays,
+      disruptionSummary: String(req.body?.disruptionSummary || 'User-reported disruption or preference adjustment').slice(0, 300),
+      disruptionSource: String(req.body?.disruptionSource || 'user-reported'),
+      revisedDays: req.body?.revisedDays || null
+    });
+    if (!proposal) {
+      return res.status(400).json({ message: 'No upcoming mutable days available for adaptive revision.' });
+    }
+    group.adaptiveProposals = [proposal, ...(group.adaptiveProposals || [])].slice(0, 15);
+    group.markModified('adaptiveProposals');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    for (const m of group.members || []) {
+      createNotification({
+        userId: m.user,
+        category: 'group_revision',
+        severity: 'warning',
+        title: `Group Revision Proposed (${group.destination})`,
+        body: proposal.disruptionSummary,
+        groupTripId: group._id,
+        proposalId: proposal.proposalId,
+        linkPath: `/group-trips?id=${group._id}`
+      }).catch(() => {});
+    }
+    return res.status(201).json({ success: true, proposal, data: group });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ message: error.message });
+  }
+};
+
+const approveGroupAdaptiveRevision = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isMemberOf(group, req.user._id)) return res.status(403).json({ message: 'Not authorized.' });
+    const result = approveGroupAdaptiveProposal({
+      groupTrip: group,
+      proposalId: req.params.proposalId,
+      userId: req.user._id,
+      isOrganizer: isOrganizerOf(group, req.user._id)
+    });
+    group.markModified('proposals');
+    group.markModified('subgroupPlans');
+    group.markModified('adaptiveProposals');
+    group.markModified('adaptiveRevisionHistory');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, ...result, data: group });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ message: error.message });
+  }
+};
+
+const rejectGroupAdaptiveRevision = async (req, res) => {
+  try {
+    const group = await GroupTrip.findById(req.params.id);
+    if (!group) return res.status(404).json({ message: 'Group trip not found.' });
+    if (!isOrganizerOf(group, req.user._id)) return res.status(403).json({ message: 'Only the organizer can reject group revisions.' });
+    const proposal = (group.adaptiveProposals || []).find((p) => p.proposalId === req.params.proposalId);
+    if (!proposal) return res.status(404).json({ message: 'Proposal not found.' });
+    if (proposal.status !== 'pending') return res.status(409).json({ message: `Proposal already ${proposal.status}.` });
+    proposal.status = 'rejected';
+    proposal.rejectedAt = new Date().toISOString();
+    group.markModified('adaptiveProposals');
+    await group.save();
+    emitGroupUpdate(String(group._id), 'group-trip:updated', { group });
+    return res.status(200).json({ success: true, data: group });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   listGroupTrips,
   createGroupTrip,
@@ -492,10 +1026,22 @@ module.exports = {
   updateGroupSettings,
   updatePreferences,
   leaveGroupTrip,
+  removeMember,
   generateItinerary,
   voteOnProposal,
   mediatePreferences,
   finalizeGroupTrip,
   acknowledgeSafetyAlert,
+  updateSosLocation,
+  manageSosAlert,
+  submitChangeRequest,
+  updateChangeRequest,
+  withdrawChangeRequest,
+  suggestDaySubgroups,
+  respondToSubgroupPlan,
+  approveSubgroupPlan,
+  proposeGroupAdaptiveRevision,
+  approveGroupAdaptiveRevision,
+  rejectGroupAdaptiveRevision,
   deleteGroupTrip
 };

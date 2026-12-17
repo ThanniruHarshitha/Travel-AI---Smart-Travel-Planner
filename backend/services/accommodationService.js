@@ -98,7 +98,7 @@ function getAccommodationTypeLabel(tier, isIndia) {
     if (tier === 'floor') return 'Essential Budget Guesthouses & Basic Lodges';
     if (tier === 'budget') return 'Hostels, Homestays & Budget Guesthouses';
     if (tier === 'luxury') return '5-Star Resorts & Heritage Palaces';
-    return '3-Star Boutique Hotels & Heritage Havelis';
+    return '3-Star Boutique & Comfort Hotels';
   }
   if (tier === 'floor') return 'Essential Budget Hostels & Basic Guesthouses';
   if (tier === 'budget') return 'Hostels, Budget Hotels & Guesthouses';

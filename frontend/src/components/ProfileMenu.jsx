@@ -1,12 +1,12 @@
 import React, { useContext, useState } from 'react';
-import { User, Check, X } from 'lucide-react';
+import { User, Check, X, LogOut } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import { LanguageContext } from '../context/LanguageContext';
 import { updateUserProfileAPI } from '../services/api';
 
 const ProfileMenu = () => {
-  const { user, token, updateUser } = useContext(AuthContext);
-  const { language, setLanguage } = useContext(LanguageContext);
+  const { user, token, updateUser, logout } = useContext(AuthContext);
+  const { language, setLanguage, t } = useContext(LanguageContext);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [defaultCurrency, setDefaultCurrency] = useState(user?.defaultCurrency || 'INR');
@@ -79,6 +79,18 @@ const ProfileMenu = () => {
             </button>
             {msg && <div style={{ fontSize: '0.74rem', color: '#0F766E', fontWeight: 600 }}>{msg}</div>}
           </form>
+
+          {logout && (
+            <div style={{ borderTop: '1px solid #F1F5F9', marginTop: '0.65rem', paddingTop: '0.6rem' }}>
+              <button
+                type="button"
+                onClick={() => { setOpen(false); logout(); }}
+                style={{ width: '100%', background: '#FEF2F2', color: '#B91C1C', border: '1px solid #FECACA', borderRadius: '8px', padding: '0.45rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
+              >
+                <LogOut size={14} /> {t('nav.logout', 'Logout')}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

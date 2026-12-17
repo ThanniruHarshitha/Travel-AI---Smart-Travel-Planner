@@ -358,8 +358,11 @@ const saveTrip = async (req, res) => {
       return res.status(400).json({ message: saveJourneyResolution.reason });
     }
 
+    const preservedSaveAlloc = existingEffectiveChoices
+      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, parsedTravelerCount, parsedDuration)
+      : null;
     const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : saveJourneyResolution.availableDestinationBudget;
-    const allocation = effectiveMaxForCalc
+    const allocation = preservedSaveAlloc || (effectiveMaxForCalc
       ? allocateAdaptiveBudget({
           preferredTier: effectiveTier,
           maxBudget: effectiveMaxForCalc,
@@ -367,7 +370,7 @@ const saveTrip = async (req, res) => {
           duration: parsedDuration,
           currency: effectiveCurrency
         })
-      : null;
+      : null);
 
     const resolvedCountry = country ? String(country).trim() : 'India';
     const finalizedSave = finalizeItinerary({
@@ -634,8 +637,11 @@ const updateTrip = async (req, res) => {
         return res.status(400).json({ message: updateJourneyResolution.reason });
       }
 
+      const preservedUpdateAlloc = existingEffectiveChoices
+        ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, trip.travelerCount || 1, trip.duration || 3)
+        : null;
       const effectiveMaxForCalc = trip.planType === 'enhanced' ? null : updateJourneyResolution.availableDestinationBudget;
-      const allocation = effectiveMaxForCalc
+      const allocation = preservedUpdateAlloc || (effectiveMaxForCalc
         ? allocateAdaptiveBudget({
             preferredTier: trip.budget || 'moderate',
             maxBudget: effectiveMaxForCalc,
@@ -643,7 +649,7 @@ const updateTrip = async (req, res) => {
             duration: trip.duration || 3,
             currency: effectiveCurrency
           })
-        : null;
+        : null);
 
       const finalizedUpdate = finalizeItinerary({
         itinerary: trip.itinerary,

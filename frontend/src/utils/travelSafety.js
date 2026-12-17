@@ -35,7 +35,65 @@ export function buildContextualSafetyGuidance({ weather = null, itinerary = [] }
     guidance.push('General travel precaution: keep digital/offline copies of ID, emergency contacts, and accommodation details accessible.');
   }
 
+  const hasEveningPlan = days.some((d) =>
+    (Array.isArray(d?.activities) ? d.activities : []).some((a) => String(a?.time || '').toLowerCase() === 'evening')
+  );
+  if (hasEveningPlan) {
+    guidance.push('Evening plan reminder: confirm venue closing hours and return transit ahead of sunset; live transit schedules are not guaranteed.');
+  }
+  if (/\b(mountain|pass|highway|remote|rural|trail|trek|forest|valley|island|waterfall|cave)\b/i.test(actText)) {
+    guidance.push('Remote-area reminder: download offline maps and save accommodation/regroup addresses before departure (cellular coverage is not verified).');
+  }
+
   return guidance;
+}
+
+export function buildOfflineSafetyCardText({
+  destination = '',
+  country = '',
+  startDate = null,
+  endDate = null,
+  travelMonth = null,
+  emergency = null,
+  accommodationName = '',
+  accommodationAddress = '',
+  regroupPoint = '',
+  groupSafetyNotes = ''
+} = {}) {
+  const lines = [
+    'TRAVELAI — OFFLINE SAFETY CARD',
+    `Generated: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    '------------------------------------------------------------',
+    `Destination: ${destination || 'Not specified'}${country ? `, ${country}` : ''}`,
+    `Travel Dates: ${startDate && endDate ? `${startDate} to ${endDate}` : travelMonth ? `Approximate Month (${travelMonth})` : 'Dates undecided'}`,
+    ''
+  ];
+
+  lines.push('EMERGENCY NUMBERS (Verify locally before travel):');
+  if (emergency?.supported && Array.isArray(emergency.contacts) && emergency.contacts.length > 0) {
+    emergency.contacts.forEach((c) => lines.push(`- ${c.label}: ${c.number}`));
+    if (emergency.source) lines.push(`Source: ${emergency.source}`);
+  } else {
+    lines.push('- Verified emergency numbers unavailable for this country; confirm with your hotel or official embassy/government portal.');
+  }
+
+  lines.push('');
+  lines.push('ACCOMMODATION & REGROUP DETAILS:');
+  lines.push(`- Accommodation: ${accommodationName || 'Not specified (fill in before departure)'}`);
+  lines.push(`- Address: ${accommodationAddress || 'Not specified'}`);
+  lines.push(`- Regroup Meeting Point: ${regroupPoint || 'Not specified'}`);
+
+  if (groupSafetyNotes) {
+    lines.push('');
+    lines.push('GROUP SAFETY INSTRUCTIONS:');
+    lines.push(groupSafetyNotes);
+  }
+
+  lines.push('');
+  lines.push('DISCLAIMER:');
+  lines.push('TravelAI does not dispatch emergency services or verify cellular coverage.');
+  lines.push('Always dial local emergency authorities directly for urgent medical, fire, or police assistance.');
+  return lines.join('\n');
 }
 
 export function buildNearbyHospitalLinks({ destination = '', userCoords = null } = {}) {

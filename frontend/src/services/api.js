@@ -1,4 +1,5 @@
 const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+export const API_ROOT = rawBaseUrl.endsWith('/api') ? rawBaseUrl.slice(0, -4) : rawBaseUrl;
 const API_BASE = rawBaseUrl.endsWith('/api') ? rawBaseUrl : `${rawBaseUrl}/api`;
 const AUTH_URL = `${API_BASE}/auth`;
 const TRIPS_URL = `${API_BASE}/trips`;
@@ -47,7 +48,9 @@ export const fetchUserProfileAPI = async (token) => {
 
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.message || 'Failed to fetch user profile');
+    const err = new Error(data.message || 'Failed to fetch user profile');
+    err.status = response.status;
+    throw err;
   }
   return data;
 };
@@ -255,7 +258,8 @@ export const searchFlightsAPI = async (payload, token) => {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(28000) : undefined
   });
 
   const data = await response.json();
@@ -361,6 +365,16 @@ export const leaveGroupTripAPI = async (id, token) => {
   return data;
 };
 
+export const removeGroupMemberAPI = async (id, memberId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${id}/members/${memberId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to remove member');
+  return data;
+};
+
 export const generateGroupProposalsAPI = async (id, token) => {
   const res = await fetch(`${GROUP_TRIPS_URL}/${id}/generate`, {
     method: 'POST',
@@ -411,6 +425,123 @@ export const acknowledgeSafetyAlertAPI = async (groupId, alertId, token) => {
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || 'Failed to acknowledge alert');
+  return data;
+};
+
+export const updateSosLocationAPI = async (groupId, alertId, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/safety-alerts/${alertId}/location`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update SOS location');
+  return data;
+};
+
+export const manageSosAlertAPI = async (groupId, alertId, action, token, payload = {}) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/safety-alerts/${alertId}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || `Failed to ${action} SOS alert`);
+  return data;
+};
+
+export const submitChangeRequestAPI = async (groupId, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/change-requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to submit change request');
+  return data;
+};
+
+export const updateChangeRequestAPI = async (groupId, requestId, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/change-requests/${requestId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to update change request');
+  return data;
+};
+
+export const withdrawChangeRequestAPI = async (groupId, requestId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/change-requests/${requestId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to withdraw change request');
+  return data;
+};
+
+export const suggestDaySubgroupsAPI = async (groupId, day, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/subgroups/suggest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ day })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to generate subgroups');
+  return data;
+};
+
+export const respondSubgroupPlanAPI = async (groupId, subgroupPlanId, status, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/subgroups/${subgroupPlanId}/respond`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ status })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to respond to subgroup');
+  return data;
+};
+
+export const approveSubgroupPlanAPI = async (groupId, subgroupPlanId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/subgroups/${subgroupPlanId}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to approve subgroup plan');
+  return data;
+};
+
+export const proposeGroupAdaptiveAPI = async (groupId, payload, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/adaptive-propose`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to propose group adaptive revision');
+  return data;
+};
+
+export const approveGroupAdaptiveAPI = async (groupId, proposalId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/adaptive-approve/${proposalId}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to approve group revision');
+  return data;
+};
+
+export const rejectGroupAdaptiveAPI = async (groupId, proposalId, token) => {
+  const res = await fetch(`${GROUP_TRIPS_URL}/${groupId}/adaptive-reject/${proposalId}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to reject group revision');
   return data;
 };
 
@@ -514,4 +645,58 @@ export const translateTripAPI = async (payload, token) => {
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || 'Failed to translate itinerary');
   return data.data;
+};
+
+// ================= NOTIFICATIONS & WEB PUSH APIs =================
+const NOTIFICATIONS_URL = `${API_BASE}/notifications`;
+
+export const fetchNotificationsAPI = async (token, page = 1) => {
+  const res = await fetch(`${NOTIFICATIONS_URL}?page=${page}&limit=30`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to fetch notifications');
+  return data;
+};
+
+export const markNotificationReadAPI = async (id, token) => {
+  const res = await fetch(`${NOTIFICATIONS_URL}/${id}/read`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to mark notification read');
+  return data;
+};
+
+export const markAllNotificationsReadAPI = async (token) => {
+  const res = await fetch(`${NOTIFICATIONS_URL}/read-all`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to mark all read');
+  return data;
+};
+
+export const subscribePushAPI = async (subscription, token) => {
+  const res = await fetch(`${NOTIFICATIONS_URL}/push-subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ subscription })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to subscribe to Web Push');
+  return data;
+};
+
+export const unsubscribePushAPI = async (endpoint, token) => {
+  const res = await fetch(`${NOTIFICATIONS_URL}/push-unsubscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ endpoint })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Failed to unsubscribe from Web Push');
+  return data;
 };

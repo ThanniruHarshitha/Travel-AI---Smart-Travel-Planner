@@ -367,6 +367,10 @@ const TripSchema = new mongoose.Schema({
     default: []
   },
   packingChecklist: [PackingItemSchema],
+  groupSnapshot: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   itineraryVersion: {
     type: Number,
     default: 1

@@ -116,10 +116,19 @@ function buildSynchronizedDayTitle(activities, fallbackDayNum) {
   const substantive = cleanNames.filter(
     (name) => !/^(?:local street food|tea break|leisure rest|self-paced leisure)/i.test(name)
   );
-  const chosen = (substantive.length > 0 ? substantive : cleanNames).slice(0, 2);
-  if (chosen.length === 0) return `Day ${fallbackDayNum} Exploration`;
-  if (chosen.length === 1) return chosen[0];
-  return `${chosen[0]} & ${chosen[1]}`;
+  const primary = (substantive[0] || cleanNames[0] || '').split('&')[0].trim();
+  const areaParts = activities
+    .map((a) => String(a.location || '').split(',').pop().trim())
+    .filter((loc) => loc && loc.length > 2 && !/central|local|various/i.test(loc));
+  const primaryArea = areaParts[0] || '';
+
+  if (!primary) return `Day ${fallbackDayNum} Exploration`;
+  const shortPrimary = primary.length > 36 ? `${primary.slice(0, 34).trim()}…` : primary;
+  if (primaryArea && !shortPrimary.toLowerCase().includes(primaryArea.toLowerCase())) {
+    const combined = `${primaryArea}: ${shortPrimary}`;
+    return combined.length <= 58 ? combined : shortPrimary;
+  }
+  return shortPrimary;
 }
 
 function sanitizeSummary({ summary, itinerary, destination, duration, travelers, travelerCount, preferredTier }) {

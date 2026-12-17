@@ -143,45 +143,70 @@ function isActivityAffected(activity, disruption) {
     if (disruption.targetAttraction) {
       return text.includes(disruption.targetAttraction.toLowerCase());
     }
-    return exposure === 'outdoor' || exposure === 'unknown';
+    return exposure === 'outdoor' || exposure === 'weather_sensitive' || exposure === 'unknown';
   }
   if (disruption.type === 'road_closure' || disruption.type === 'transport_disruption') {
-    return exposure === 'transportation_dependent' || exposure === 'outdoor';
+    const areaQuery = disruption.affectedArea || disruption.targetAttraction;
+    if (areaQuery) {
+      return text.includes(String(areaQuery).toLowerCase());
+    }
+    return exposure === 'transportation_dependent';
   }
   // Weather disruptions: indoor activities remain unaffected
   if (exposure === 'indoor') return false;
   return exposure === 'outdoor' || exposure === 'weather_sensitive' || exposure === 'transportation_dependent';
 }
 
+function pickDistinctLocation(originalLocation, candidates) {
+  const orig = String(originalLocation || '').trim().toLowerCase();
+  for (const cand of candidates) {
+    if (cand.trim().toLowerCase() !== orig) return cand;
+  }
+  return candidates[0];
+}
+
 function buildFallbackReplacement(activity, destination, disruption) {
   const slot = activity.time || 'Morning';
+  const dest = destination || 'Destination';
   if (disruption.type === 'heavy_rain' || disruption.type === 'snowfall' || disruption.type === 'severe_wind') {
+    const location = pickDistinctLocation(activity.location, [
+      `Indoor Venue in ${dest} (Select Local Option)`,
+      `Sheltered District in ${dest} (Verify Locally)`
+    ]);
     return {
       ...activity,
-      title: `Indoor Cultural Gallery & Covered Market (${destination})`,
-      description: `Weather-sheltered indoor museum, heritage gallery, or covered artisan bazaar in ${destination} replacing outdoor exposure during ${disruption.type.replace(/_/g, ' ')}.`,
-      location: `Central Covered District, ${destination}`,
+      title: `Suggested Indoor Cultural Activity (${dest} — Select Local Venue)`,
+      description: `Generic weather-sheltered indoor museum, gallery, or covered market suggestion in ${dest} replacing outdoor exposure during ${disruption.type.replace(/_/g, ' ')}. No specific live venue availability is claimed; choose a nearby open indoor option locally.`,
+      location,
       estimatedCost: 'Free',
-      tips: 'Indoor alternative selected to avoid adverse weather; verify local opening hours.',
+      tips: 'Generic indoor suggestion requiring local venue selection and opening-hours verification.',
       replacedFrom: activity.title
     };
   }
   if (disruption.type === 'attraction_closure' || disruption.type === 'road_closure' || disruption.type === 'transport_disruption') {
+    const location = pickDistinctLocation(activity.location, [
+      `Accessible Area in ${dest} (Select Locally)`,
+      `Alternate District in ${dest} (Verify Locally)`
+    ]);
     return {
       ...activity,
-      title: `Accessible Neighborhood Heritage Walk (${destination})`,
-      description: `Local walking exploration of accessible public squares and cultural landmarks in ${destination}, avoiding the reported closure.`,
-      location: `Central ${destination}`,
+      title: `Suggested Accessible Neighborhood Walk (${dest} — Local Selection)`,
+      description: `Generic local walking alternative in an accessible area of ${dest}, replacing the affected ${disruption.type.replace(/_/g, ' ')} stop without claiming live road-routing or venue availability.`,
+      location,
       estimatedCost: 'Free',
-      tips: `Replaces ${activity.title} for the ${slot.toLowerCase()} slot without additional ticket fees.`,
+      tips: `Generic replacement for ${activity.title} (${slot.toLowerCase()} slot); confirm local access before heading out.`,
       replacedFrom: activity.title
     };
   }
+  const location = pickDistinctLocation(activity.location, [
+    `Indoor Cultural Pavilion, ${dest}`,
+    `Shaded Civic Museum Wing, ${dest}`
+  ]);
   return {
     ...activity,
-    title: `Shaded Indoor Pavilion & Cultural Center (${destination})`,
-    description: `Air-conditioned or shaded indoor cultural visit in ${destination} suited to high-temperature conditions.`,
-    location: `Central ${destination}`,
+    title: `Shaded Indoor Pavilion & Cultural Center (${dest})`,
+    description: `Air-conditioned or shaded indoor cultural visit in ${dest} suited to high-temperature conditions.`,
+    location,
     estimatedCost: 'Free',
     tips: 'Stay hydrated and avoid peak midday sun.',
     replacedFrom: activity.title
@@ -244,17 +269,27 @@ async function generateAdaptiveProposal({
     const dayDisruptions = disruptions.filter((dis) => dis.day === dayNum);
     if (dayDisruptions.length === 0) continue;
 
+    let untargetedClosureUsed = false;
     for (let aIdx = 0; aIdx < (dayObj.activities || []).length; aIdx++) {
       const act = dayObj.activities[aIdx];
-      const trigger = dayDisruptions.find((dis) => isActivityAffected(act, dis));
+      const trigger = dayDisruptions.find((dis) => {
+        if (dis.type === 'attraction_closure' && !dis.targetAttraction && untargetedClosureUsed) {
+          return false;
+        }
+        return isActivityAffected(act, dis);
+      });
       if (!trigger) continue;
+      if (trigger.type === 'attraction_closure' && !trigger.targetAttraction) {
+        untargetedClosureUsed = true;
+      }
 
       const exposure = classifyActivityExposure(act);
-      let replacement = buildFallbackReplacement(act, trip.destination, trigger);
+      const fallbackReplacement = buildFallbackReplacement(act, trip.destination, trigger);
+      let replacement = fallbackReplacement;
 
       if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim() !== '') {
         try {
-          const aiPrompt = `Suggest ONE realistic ${act.time} replacement activity in ${trip.destination} (${trip.country || 'India'}) for "${act.title}" due to ${trigger.summary}. Keep cost <= ${act.estimatedCost || 'Free'} in ${trip.estimatedCost?.currency || 'INR'}. Output raw JSON: { "title": "...", "description": "...", "location": "...", "estimatedCost": "Free", "tips": "..." }`;
+          const aiPrompt = `Suggest ONE realistic ${act.time} replacement activity in ${trip.destination} (${trip.country || 'India'}) at a DIFFERENT venue/location than "${act.location || act.title}" for "${act.title}" due to ${trigger.summary}. Keep cost <= ${act.estimatedCost || 'Free'} in ${trip.estimatedCost?.currency || 'INR'}. Output raw JSON: { "title": "...", "description": "...", "location": "...", "estimatedCost": "Free", "tips": "..." }`;
           const aiRes = await callGroqChat({
             messages: [
               { role: 'system', content: 'Output valid JSON only. Never invent hotel names or unverified fares.' },
@@ -264,15 +299,22 @@ async function generateAdaptiveProposal({
             maxTokens: 350
           });
           if (aiRes.parsed?.title && aiRes.parsed?.description) {
-            replacement = {
-              ...act,
-              title: String(aiRes.parsed.title).slice(0, 120),
-              description: String(aiRes.parsed.description).slice(0, 300),
-              location: String(aiRes.parsed.location || trip.destination).slice(0, 120),
-              estimatedCost: aiRes.parsed.estimatedCost || 'Free',
-              tips: String(aiRes.parsed.tips || '').slice(0, 200),
-              replacedFrom: act.title
-            };
+            const candidateTitle = String(aiRes.parsed.title).slice(0, 120);
+            const candidateLocation = String(aiRes.parsed.location || '').slice(0, 120) || fallbackReplacement.location;
+            const sameTitle = candidateTitle.trim().toLowerCase() === String(act.title || '').trim().toLowerCase();
+            const sameLocation = candidateLocation.trim().toLowerCase() === String(act.location || '').trim().toLowerCase();
+            // Reject cosmetic renames that keep the same affected title or location
+            if (!sameTitle && !(sameLocation && ['attraction_closure', 'road_closure', 'transport_disruption'].includes(trigger.type))) {
+              replacement = {
+                ...act,
+                title: candidateTitle,
+                description: String(aiRes.parsed.description).slice(0, 300),
+                location: candidateLocation,
+                estimatedCost: aiRes.parsed.estimatedCost || 'Free',
+                tips: String(aiRes.parsed.tips || '').slice(0, 200),
+                replacedFrom: act.title
+              };
+            }
           }
         } catch {
           // Keep deterministic fallback replacement

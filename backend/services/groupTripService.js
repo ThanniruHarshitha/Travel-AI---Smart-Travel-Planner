@@ -172,6 +172,8 @@ function calculateGroupFairness({
       });
       mustVisitScore = Math.round((matched.length / mustVisit.length) * 100);
       reasons.push(`Matched ${matched.length}/${mustVisit.length} must-visit preferences.`);
+    } else {
+      reasons.push('Must-visit preferences: Unspecified (neutral baseline 100).');
     }
 
     // 3. PaceScore (0-100)
@@ -183,11 +185,27 @@ function calculateGroupFairness({
       reasons.push(`Pace (${pace}) partially compromised vs ${avgActsPerDay.toFixed(1)} activities/day.`);
     }
 
-    // 4. DietaryScore (0-100) - never treats unverified restaurant availability as guaranteed
+    // 4. DietaryScore (0-100) - checks actual meal entries; never treats unverified restaurant availability as guaranteed
     const dietaryNeeds = Array.isArray(prefs.dietaryNeeds) ? prefs.dietaryNeeds.filter(Boolean) : [];
-    const dietaryScore = dietaryNeeds.length > 0 ? 85 : 100;
+    const mealActivities = allActivities.filter((a) =>
+      a.type === 'meal' || /\b(breakfast|lunch|dinner|cafe|restaurant|food|thali|dining)\b/i.test(`${a.title || ''} ${a.description || ''}`)
+    );
+    let dietaryScore = 100;
     if (dietaryNeeds.length > 0) {
-      reasons.push(`Dietary notes (${dietaryNeeds.join(', ')}) included in guidance; verify restaurant availability locally.`);
+      if (mealActivities.length === 0) {
+        dietaryScore = 70;
+        reasons.push(`Dietary notes (${dietaryNeeds.join(', ')}): No explicit meal slots in itinerary; verify restaurant availability locally.`);
+      } else {
+        const matchedMeals = mealActivities.filter((m) => {
+          const opts = Array.isArray(m.dietaryOptions) ? m.dietaryOptions.map((o) => String(o).toLowerCase()) : [];
+          const mText = `${m.title || ''} ${m.description || ''}`.toLowerCase();
+          return dietaryNeeds.every((need) => opts.includes(need.toLowerCase()) || mText.includes(need.toLowerCase()));
+        });
+        dietaryScore = Math.max(40, Math.round((matchedMeals.length / mealActivities.length) * 100));
+        reasons.push(`Dietary notes (${dietaryNeeds.join(', ')}) matched ${matchedMeals.length}/${mealActivities.length} meal entries (advisory; verify locally).`);
+      }
+    } else {
+      reasons.push('Dietary preferences: Unspecified (neutral baseline 100).');
     }
 
     const fairnessScore = Math.round(

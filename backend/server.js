@@ -10,8 +10,9 @@ const tripRoutes = require('./routes/tripRoutes');
 const searchRoutes = require('./routes/searchRoutes');
 const groupTripRoutes = require('./routes/groupTripRoutes');
 const adaptiveRoutes = require('./routes/adaptiveRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 const { attachGroupTripSockets } = require('./sockets/groupTripSocket');
-const { startAdaptiveMonitor } = require('./services/adaptiveMonitorService');
+const { startAdaptiveMonitor, stopAdaptiveMonitor } = require('./services/adaptiveMonitorService');
 const { getWeather } = require('./controllers/tripController');
 
 // Connect to Database
@@ -57,6 +58,7 @@ app.use('/api/trips', tripRoutes);
 app.use('/api/search', searchRoutes);
 app.use('/api/group-trips', groupTripRoutes);
 app.use('/api/adaptive', adaptiveRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.get('/api/weather', getWeather);
 
 // Base route for API check
@@ -74,3 +76,10 @@ server.listen(PORT, () => {
     startAdaptiveMonitor();
   }
 });
+
+const shutdown = () => {
+  stopAdaptiveMonitor();
+  server.close(() => process.exit(0));
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

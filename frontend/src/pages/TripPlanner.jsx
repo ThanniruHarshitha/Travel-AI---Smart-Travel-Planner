@@ -13,6 +13,7 @@ import TransportOptionsPanel from '../components/TransportOptionsPanel';
 import AccommodationRecommendations from '../components/AccommodationRecommendations';
 import SafetyLocalPulse from '../components/SafetyLocalPulse';
 import LanguageSelector from '../components/LanguageSelector';
+import NotificationBell from '../components/NotificationBell';
 import ProfileMenu from '../components/ProfileMenu';
 import {
   formatCurrency,
@@ -126,13 +127,19 @@ const TripPlanner = () => {
   const transportSwitchAbortRef = useRef(null);
   const [isSwitchingTransport, setIsSwitchingTransport] = useState(false);
   const [duration, setDuration] = useState(3);
-  const [budget, setBudget] = useState('moderate');
+  const [budget, setBudget] = useState(() => (
+    location.state?.budget ||
+    (['budget', 'moderate', 'luxury'].includes(user?.travelPreferences?.preferredTier) ? user.travelPreferences.preferredTier : 'moderate')
+  ));
   const [travelers, setTravelers] = useState('solo');
   const [travelerCount, setTravelerCount] = useState(1);
   const [maxBudget, setMaxBudget] = useState('');
   const [interests, setInterests] = useState(['Culture & History', 'Food & Gastronomy']);
   const [customInterestInput, setCustomInterestInput] = useState('');
-  const [currency, setCurrency] = useState('INR'); // Default to Indian Rupee
+  const [currency, setCurrency] = useState(() => (
+    location.state?.currency ||
+    (['INR', 'USD'].includes(user?.defaultCurrency) ? user.defaultCurrency : 'INR')
+  ));
   const [dateMode, setDateMode] = useState('undecided'); // 'exact' | 'month' | 'undecided'
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -146,7 +153,8 @@ const TripPlanner = () => {
   const [activePlanType, setActivePlanType] = useState('strict'); // 'strict' or 'enhanced'
   const [activeDay, setActiveDay] = useState(1); // can be number or 'all'
   const [isSaving, setIsSaving] = useState(false);
-  const [isSaved, setIsSaved] = useState(false);
+  const [isSavedByPlan, setIsSavedByPlan] = useState({ strict: false, enhanced: false });
+  const isSaved = isSavedByPlan[activePlanType] || false;
   const [isBudgetStaleByPlan, setIsBudgetStaleByPlan] = useState({ strict: false, enhanced: false });
   const [isRecalculatingByPlan, setIsRecalculatingByPlan] = useState({ strict: false, enhanced: false });
   const [recalcErrorByPlan, setRecalcErrorByPlan] = useState({ strict: null, enhanced: null });
@@ -162,9 +170,24 @@ const TripPlanner = () => {
   const [showRefinementChat, setShowRefinementChat] = useState(false);
   const [editingActivityMeta, setEditingActivityMeta] = useState(null); // { dayIdx, actIdx, activity, isNew }
 
-  // Pre-fill state from Dashboard navigation
+  // Apply saved user profile defaults once user loads, unless explicit prefill/navigation state overrides them
+  const userDefaultsAppliedRef = useRef(false);
+  useEffect(() => {
+    if (!user || userDefaultsAppliedRef.current) return;
+    const pre = location.state?.prefill || location.state;
+    if (!pre?.currency && ['INR', 'USD'].includes(user.defaultCurrency)) {
+      setCurrency(user.defaultCurrency);
+    }
+    if (!pre?.budget && ['budget', 'moderate', 'luxury'].includes(user.travelPreferences?.preferredTier)) {
+      setBudget(user.travelPreferences.preferredTier);
+    }
+    userDefaultsAppliedRef.current = true;
+  }, [user, location.state]);
+
+  // Pre-fill state from Dashboard / Explore navigation
   useEffect(() => {
     if (location.state) {
+      if (location.state.source) setSource(location.state.source);
       if (location.state.destination) {
         setDestination(location.state.destination);
       }
@@ -174,8 +197,17 @@ const TripPlanner = () => {
       if (location.state.budget) {
         setBudget(location.state.budget);
       }
+      if (location.state.currency) {
+        setCurrency(location.state.currency);
+      }
       if (location.state.travelerCount) {
         setTravelerCount(Number(location.state.travelerCount));
+      }
+      if (location.state.transportPreference) {
+        setTransportPreference(location.state.transportPreference);
+      }
+      if (location.state.journeyType) {
+        setJourneyType(location.state.journeyType);
       }
     }
   }, [location.state]);
@@ -459,7 +491,7 @@ const TripPlanner = () => {
 
     setError(null);
     setIsGenerating(true);
-    setIsSaved(false);
+    setIsSavedByPlan({ strict: false, enhanced: false });
 
     try {
       const response = await generateTripAPI(
@@ -507,9 +539,11 @@ const TripPlanner = () => {
     ? (activePlanType === 'enhanced' && dualPlanData.enhancedPlan ? dualPlanData.enhancedPlan : dualPlanData.strictPlan || dualPlanData)
     : null;
 
+  const isCurrentPlanBlockedFromSave = !currentPlan || isSaved || isRecalculatingBudget || isSwitchingTransport || (activePlanType !== 'enhanced' && currentPlan.estimatedCost?.isBudgetValidated === false) || (currentPlan.estimatedCost?.costValidationErrors?.length > 0);
+
   // Save Active Trip Plan with enriched attributes
   const handleSaveTrip = async () => {
-    if (!currentPlan || isSaved || isRecalculatingBudget || isSwitchingTransport || currentPlan.estimatedCost?.isBudgetValidated === false) return;
+    if (isCurrentPlanBlockedFromSave) return;
 
     setIsSaving(true);
     setError(null);
@@ -544,7 +578,9 @@ const TripPlanner = () => {
         dateMode: dualPlanData.dateMode || dateMode,
         startDate: dualPlanData.startDate || (dateMode === 'exact' ? startDate : null),
         endDate: dualPlanData.endDate || (dateMode === 'exact' ? endDate : null),
-        travelMonth: dualPlanData.travelMonth || (dateMode === 'month' ? travelMonth : null)
+        travelMonth: dualPlanData.travelMonth || (dateMode === 'month' ? travelMonth : null),
+        existingEffectiveChoices: currentPlan.estimatedCost?.effectiveChoices || undefined,
+        existingComponents: currentPlan.estimatedCost?.components || undefined
       };
 
       const saveResponse = await saveTripAPI(payloadToSave, token);
@@ -564,7 +600,7 @@ const TripPlanner = () => {
         });
       }
       setIsBudgetStaleByPlan((prev) => ({ ...prev, [selectedPlanType]: false }));
-      setIsSaved(true);
+      setIsSavedByPlan((prev) => ({ ...prev, [selectedPlanType]: true }));
     } catch (err) {
       setError(err.message || 'Failed to save trip to your account');
     } finally {
@@ -730,7 +766,7 @@ const TripPlanner = () => {
       };
     });
     setIsBudgetStaleByPlan((prev) => ({ ...prev, [targetPlanType]: markStale }));
-    setIsSaved(false);
+    setIsSavedByPlan((prev) => ({ ...prev, [targetPlanType]: false }));
   };
 
   // Handler for saving edited activity or adding new activity
@@ -918,6 +954,7 @@ const TripPlanner = () => {
               </button>
             </li>
             <li><LanguageSelector /></li>
+            <li><NotificationBell /></li>
             <li><ProfileMenu /></li>
             <li>
               <button 
@@ -1770,7 +1807,7 @@ const TripPlanner = () => {
                 {/* Save Itinerary Button */}
                 <button
                   onClick={handleSaveTrip}
-                  disabled={isSaving || isSaved || isRecalculatingBudget || isSwitchingTransport || currentPlan.estimatedCost?.isBudgetValidated === false}
+                  disabled={isSaving || isCurrentPlanBlockedFromSave}
                   className={`btn ${isSaved ? 'btn-secondary' : 'btn-primary'}`}
                   style={{ width: 'auto' }}
                   id="save-trip-btn"
@@ -2033,7 +2070,7 @@ const TripPlanner = () => {
                 onSelectMode={async (newMode, updatedEstimate) => {
                   setTransportPreference(newMode);
                   parserOwnedRef.current.transportPreference = false;
-                  setIsSaved(false);
+                  setIsSavedByPlan({ strict: false, enhanced: false });
 
                   const completeScope = Boolean(dualPlanData?.includeIntercityInBudget ?? includeIntercityInBudget);
                   if (!completeScope) {
@@ -2341,7 +2378,7 @@ const TripPlanner = () => {
             destination={currentPlan?.destination || destination}
             onUpdateChecklist={(updated) => {
               setDualPlanData((prev) => (prev ? { ...prev, packingChecklist: updated } : prev));
-              setIsSaved(false);
+              setIsSavedByPlan({ strict: false, enhanced: false });
             }}
             onClose={() => setShowPackingModal(false)}
           />

@@ -449,8 +449,13 @@ function synthesizePlanForTier({ destination, duration = 3, tier = 'moderate', t
             actCost = pickedAttraction.cost.luxury || (currency === 'USD' ? '$90' : '₹2,500');
             actTips = `${pickedAttraction.tip} (Includes private guide & skip-the-line privileges.)`;
           } else {
+            const slotDescriptors = [
+              `Begin the day at ${pickedAttraction.name} in ${pickedAttraction.location}, focusing on ${interestTags[0] || 'local culture'}.`,
+              `Spend the afternoon exploring ${pickedAttraction.name} (${pickedAttraction.location}), suited to ${interestTags.join(' and ')}.`,
+              `Conclude the day at ${pickedAttraction.name} in ${pickedAttraction.location} for an evening atmosphere aligned with ${interestTags[0] || 'sightseeing'}.`
+            ];
             actTitle = isEnhanced ? `Upgraded: ${pickedAttraction.name}` : pickedAttraction.name;
-            actDesc = `Experience ${pickedAttraction.name} situated in ${pickedAttraction.location}. Customized for ${interestTags.join(', ')}.`;
+            actDesc = slotDescriptors[slotIdx % slotDescriptors.length];
             actLoc = pickedAttraction.location;
             const actTier = isEnhanced && allocation?.stayTier && ['budget', 'moderate', 'luxury'].includes(allocation.stayTier)
               ? allocation.stayTier

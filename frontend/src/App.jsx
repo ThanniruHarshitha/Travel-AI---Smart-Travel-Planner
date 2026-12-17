@@ -52,78 +52,78 @@ function App() {
   return (
     <LanguageProvider>
       <AuthProvider>
-      <Router>
-        <Routes>
-          <Route 
-            path="/login" 
-            element={
-              <PublicRoute>
-                <Login />
-              </PublicRoute>
-            } 
-          />
-          <Route 
-            path="/register" 
-            element={
-              <PublicRoute>
-                <Register />
-              </PublicRoute>
-            } 
-          />
-          <Route 
-            path="/dashboard" 
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/plan-trip" 
-            element={
-              <ProtectedRoute>
-                <TripPlanner />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/my-trips" 
-            element={
-              <ProtectedRoute>
-                <MyTrips />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/group-trips" 
-            element={
-              <ProtectedRoute>
-                <GroupTrip />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/explore-destinations" 
-            element={
-              <ProtectedRoute>
-                <ExploreDestinations />
-              </ProtectedRoute>
-            } 
-          />
-          <Route 
-            path="/travel-search" 
-            element={
-              <ProtectedRoute>
-                <TravelSearch />
-              </ProtectedRoute>
-            } 
-          />
-          {/* Redirect root to dashboard */}
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          {/* Catch all other paths and redirect to dashboard */}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </Router>
+        <Router>
+          <Routes>
+            <Route
+              path="/login"
+              element={
+                <PublicRoute>
+                  <Login />
+                </PublicRoute>
+              }
+            />
+            <Route
+              path="/register"
+              element={
+                <PublicRoute>
+                  <Register />
+                </PublicRoute>
+              }
+            />
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/plan-trip"
+              element={
+                <ProtectedRoute>
+                  <TripPlanner />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/my-trips"
+              element={
+                <ProtectedRoute>
+                  <MyTrips />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/group-trips"
+              element={
+                <ProtectedRoute>
+                  <GroupTrip />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/explore-destinations"
+              element={
+                <ProtectedRoute>
+                  <ExploreDestinations />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/travel-search"
+              element={
+                <ProtectedRoute>
+                  <TravelSearch />
+                </ProtectedRoute>
+              }
+            />
+            {/* Redirect root to dashboard */}
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            {/* Catch all other paths and redirect to dashboard */}
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </Router>
       </AuthProvider>
     </LanguageProvider>
   );

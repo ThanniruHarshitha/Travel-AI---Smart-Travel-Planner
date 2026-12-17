@@ -94,7 +94,7 @@ const searchFlights = async (req, res) => {
   }
 
   try {
-    const results = await searchSerpApi(parameters);
+    const results = await searchSerpApi(parameters, { timeoutMs: 25000 });
     return res.status(200).json({
       providerAvailable: true,
       fallbackOnly: false,
@@ -241,7 +241,7 @@ const searchHotels = async (req, res) => {
   };
 
   try {
-    const results = await searchSerpApi(parameters);
+    const results = await searchSerpApi(parameters, { timeoutMs: 20000 });
     const properties = Array.isArray(results?.properties) ? results.properties : [];
     return res.status(200).json({
       providerAvailable: true,
@@ -283,7 +283,19 @@ const searchHotels = async (req, res) => {
 
 const recommendDestinationsHandler = async (req, res) => {
   try {
-    const result = await recommendDestinations(req.body || {});
+    const body = req.body || {};
+    const hasTravelMonth = body.travelMonth !== undefined && body.travelMonth !== null && String(body.travelMonth).trim() !== '';
+    if (hasTravelMonth) {
+      const rawMonth = String(body.travelMonth).trim();
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth)) {
+        return res.status(400).json({ message: 'Valid travelMonth (YYYY-MM) is required.' });
+      }
+      if (rawMonth < currentMonth) {
+        return res.status(400).json({ message: 'Travel month cannot be in the past.' });
+      }
+    }
+    const result = await recommendDestinations(body);
     return res.status(200).json({ success: true, data: result });
   } catch (error) {
     console.error('Destination recommendation failed:', error.message);
