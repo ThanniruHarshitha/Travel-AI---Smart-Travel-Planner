@@ -1,0 +1,441 @@
+{
+  "frozenCommit": "2f791209f0381b39a6c62f8045146bcea6f5aafa",
+  "restEndpointCount": 54,
+  "socketEventCount": 9,
+  "restEndpoints": [
+    {
+      "method": "GET",
+      "path": "/",
+      "auth": "Public",
+      "handler": "server.js inline",
+      "purpose": "API root status message"
+    },
+    {
+      "method": "GET",
+      "path": "/api/weather",
+      "auth": "Public",
+      "handler": "server.js -> weatherService.getWeather",
+      "purpose": "Current & day-wise destination weather"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/register",
+      "auth": "Public",
+      "handler": "authController.registerUser",
+      "purpose": "Register user account"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "auth": "Public",
+      "handler": "authController.loginUser",
+      "purpose": "Authenticate & issue JWT"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "auth": "JWT",
+      "handler": "authController.getUserProfile",
+      "purpose": "Get authenticated user profile"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/profile",
+      "auth": "JWT",
+      "handler": "authController.updateUserProfile",
+      "purpose": "Update language, currency, travel preferences"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trips/generate",
+      "auth": "JWT",
+      "handler": "tripController.generateTrip",
+      "purpose": "Generate strict & enhanced itineraries + budget/transport/weather/packing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trips/refine",
+      "auth": "JWT",
+      "handler": "tripController.refineTrip",
+      "purpose": "Natural-language itinerary refinement"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trips/recalculate-budget",
+      "auth": "JWT",
+      "handler": "tripController.recalculateBudget",
+      "purpose": "Authoritative server-side budget & transport recalculation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trips/translate",
+      "auth": "JWT",
+      "handler": "tripController.translateTrip",
+      "purpose": "Translate itinerary fields to en/hi/te"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trips",
+      "auth": "JWT",
+      "handler": "tripController.saveTrip",
+      "purpose": "Persist a Trip record (strict or enhanced)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trips",
+      "auth": "JWT",
+      "handler": "tripController.getUserTrips",
+      "purpose": "List saved trips for authenticated user"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trips/:id",
+      "auth": "JWT (owner)",
+      "handler": "tripController.getTripById",
+      "purpose": "Fetch single saved trip"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/trips/:id",
+      "auth": "JWT (owner)",
+      "handler": "tripController.updateTrip",
+      "purpose": "Update saved trip with server-side budget validation"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/trips/:id",
+      "auth": "JWT (owner)",
+      "handler": "tripController.deleteTrip",
+      "purpose": "Delete saved trip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/flights",
+      "auth": "JWT",
+      "handler": "searchController.searchFlights",
+      "purpose": "Optional SerpApi flight lookup with fallback links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/hotels",
+      "auth": "JWT",
+      "handler": "searchController.searchHotels",
+      "purpose": "Optional SerpApi hotel lookup with fallback links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/transport-estimate",
+      "auth": "JWT",
+      "handler": "searchController.estimateTransport",
+      "purpose": "Deterministic intercity transport estimate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/destinations",
+      "auth": "JWT",
+      "handler": "searchController.recommendDestinationsHandler",
+      "purpose": "Budget-aware destination recommendation & scoring"
+    },
+    {
+      "method": "GET",
+      "path": "/api/group-trips",
+      "auth": "JWT",
+      "handler": "groupTripController.listGroupTrips",
+      "purpose": "List user group trips"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips",
+      "auth": "JWT",
+      "handler": "groupTripController.createGroupTrip",
+      "purpose": "Create collaborative group trip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/join",
+      "auth": "JWT",
+      "handler": "groupTripController.joinGroupTrip",
+      "purpose": "Join group trip via inviteCode"
+    },
+    {
+      "method": "GET",
+      "path": "/api/group-trips/:id",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.getGroupTrip",
+      "purpose": "Fetch group trip details"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/group-trips/:id/settings",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.updateGroupSettings",
+      "purpose": "Update group trip settings"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/group-trips/:id/preferences",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.updatePreferences",
+      "purpose": "Update member preferences & budget cap"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/leave",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.leaveGroupTrip",
+      "purpose": "Leave group trip"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/group-trips/:id/members/:memberId",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.removeMember",
+      "purpose": "Remove member from group"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/generate",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.generateItinerary",
+      "purpose": "Generate recommended & compromise group proposals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/vote",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.voteOnProposal",
+      "purpose": "Upvote/downvote group proposals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/mediate",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.mediatePreferences",
+      "purpose": "Mediate & switch active group proposal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/finalize",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.finalizeGroupTrip",
+      "purpose": "Finalize group trip & persist linked Trip record"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/safety-alerts/:alertId/acknowledge",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.acknowledgeSafetyAlert",
+      "purpose": "Acknowledge member SOS/check-in alert"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/safety-alerts/:alertId/location",
+      "auth": "JWT (sender)",
+      "handler": "groupTripController.updateSosLocation",
+      "purpose": "REST fallback for live SOS coordinate update"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/safety-alerts/:alertId/:action",
+      "auth": "JWT (sender)",
+      "handler": "groupTripController.manageSosAlert",
+      "purpose": "Stop, resolve, or renew SOS alert"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/change-requests",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.submitChangeRequest",
+      "purpose": "Submit member day/activity change request"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/group-trips/:id/change-requests/:requestId",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.updateChangeRequest",
+      "purpose": "Update pending change request"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/group-trips/:id/change-requests/:requestId",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.withdrawChangeRequest",
+      "purpose": "Withdraw change request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/subgroups/suggest",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.suggestDaySubgroups",
+      "purpose": "Generate deterministic subgroup partition & reconciliation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/subgroups/:subgroupPlanId/respond",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.respondToSubgroupPlan",
+      "purpose": "Accept/decline subgroup assignment"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/subgroups/:subgroupPlanId/approve",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.approveSubgroupPlan",
+      "purpose": "Approve & apply subgroup plan"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/adaptive-propose",
+      "auth": "JWT (member)",
+      "handler": "groupTripController.proposeGroupAdaptiveRevision",
+      "purpose": "Create versioned group adaptive proposal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/adaptive-approve/:proposalId",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.approveGroupAdaptiveRevision",
+      "purpose": "Approve versioned group adaptive revision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/group-trips/:id/adaptive-reject/:proposalId",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.rejectGroupAdaptiveRevision",
+      "purpose": "Reject group adaptive revision"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/group-trips/:id",
+      "auth": "JWT (organizer)",
+      "handler": "groupTripController.deleteGroupTrip",
+      "purpose": "Delete group trip"
+    },
+    {
+      "method": "GET",
+      "path": "/api/adaptive/:tripId/status",
+      "auth": "JWT (owner)",
+      "handler": "adaptiveRoutes.js inline",
+      "purpose": "Get trip adaptive status, completedDays, proposals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/adaptive/:tripId/complete-day",
+      "auth": "JWT (owner)",
+      "handler": "adaptiveRoutes.js inline",
+      "purpose": "Mark day completed (locks from future revisions)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/adaptive/:tripId/check",
+      "auth": "JWT (owner)",
+      "handler": "adaptiveRoutes.js inline",
+      "purpose": "Run weather/disruption detection & create proposal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/adaptive/:tripId/proposals/:proposalId/approve",
+      "auth": "JWT (owner)",
+      "handler": "adaptiveRoutes.js inline",
+      "purpose": "Approve individual adaptive proposal & recalculate budget"
+    },
+    {
+      "method": "POST",
+      "path": "/api/adaptive/:tripId/proposals/:proposalId/reject",
+      "auth": "JWT (owner)",
+      "handler": "adaptiveRoutes.js inline",
+      "purpose": "Reject individual adaptive proposal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notifications",
+      "auth": "JWT",
+      "handler": "notificationRoutes.js -> notificationService",
+      "purpose": "List paginated notifications & unread count"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/:id/read",
+      "auth": "JWT (owner)",
+      "handler": "notificationRoutes.js -> notificationService",
+      "purpose": "Mark single notification read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/read-all",
+      "auth": "JWT",
+      "handler": "notificationRoutes.js -> notificationService",
+      "purpose": "Mark all user notifications read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/push-subscribe",
+      "auth": "JWT",
+      "handler": "notificationRoutes.js inline",
+      "purpose": "Save Web Push subscription"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notifications/push-unsubscribe",
+      "auth": "JWT",
+      "handler": "notificationRoutes.js inline",
+      "purpose": "Remove Web Push subscription"
+    }
+  ],
+  "socketEvents": [
+    {
+      "event": "group-trip:join",
+      "direction": "Client -> Server",
+      "room": "group-trip:<groupTripId>",
+      "auth": "JWT handshake + GroupTrip.exists member check"
+    },
+    {
+      "event": "group-trip:leave",
+      "direction": "Client -> Server",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Socket room leave"
+    },
+    {
+      "event": "group-trip:safety-alert",
+      "direction": "Client -> Server",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Room membership + 8/60s rate limit + dedupe clientAlertId"
+    },
+    {
+      "event": "group-trip:sos-location",
+      "direction": "Client -> Server",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Room membership + sender-only + 12/60s rate limit"
+    },
+    {
+      "event": "group-trip:updated",
+      "direction": "Server -> Room",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Emitted on group mutations in groupTripController.js"
+    },
+    {
+      "event": "group-trip:safety-alert",
+      "direction": "Server -> Room",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Broadcast validated alertRecord"
+    },
+    {
+      "event": "group-trip:sos-location",
+      "direction": "Server -> Room",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Broadcast coordinates/accuracy/lastUpdatedAt"
+    },
+    {
+      "event": "group-trip:sos-status",
+      "direction": "Server -> Room",
+      "room": "group-trip:<groupTripId>",
+      "auth": "Broadcast stopped/resolved/expired status"
+    },
+    {
+      "event": "notification:new",
+      "direction": "Server -> User Room",
+      "room": "user:<userId>",
+      "auth": "Emitted in notificationService.createNotification"
+    }
+  ]
+}

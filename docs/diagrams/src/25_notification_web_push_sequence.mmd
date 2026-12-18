@@ -1,0 +1,10 @@
+sequenceDiagram
+    participant Evt as SOS / Weather / Subgroup Event
+    participant NS as notificationService.js
+    participant DB as MongoDB Notification
+    participant WS as Socket (user:<id>)
+    participant WP as Web Push (sw.js)
+    Evt->>NS: createNotification(dedupeKey)
+    NS->>DB: Upsert/Insert (unique user+dedupeKey)
+    NS-->>WS: Emit notification:new
+    NS->>WP: Send privacy-safe payload (no SOS coords)

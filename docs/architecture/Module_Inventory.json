@@ -1,0 +1,177 @@
+{
+  "frozenCommit": "2f791209f0381b39a6c62f8045146bcea6f5aafa",
+  "modules": [
+    {
+      "id": "M01",
+      "name": "Authentication & User Preferences",
+      "backend": [
+        "backend/models/User.js",
+        "backend/controllers/authController.js",
+        "backend/routes/authRoutes.js",
+        "backend/middleware/authMiddleware.js"
+      ],
+      "frontend": [
+        "frontend/src/context/AuthContext.jsx",
+        "frontend/src/pages/Login.jsx",
+        "frontend/src/pages/Register.jsx",
+        "frontend/src/components/ProfileMenu.jsx",
+        "frontend/src/components/LanguageSelector.jsx",
+        "frontend/src/context/LanguageContext.jsx"
+      ]
+    },
+    {
+      "id": "M02",
+      "name": "Natural Language Prompt Parsing & Form Sync",
+      "backend": [],
+      "frontend": [
+        "frontend/src/utils/promptParser.js",
+        "frontend/src/pages/TripPlanner.jsx"
+      ]
+    },
+    {
+      "id": "M03",
+      "name": "AI Itinerary Generation, Normalization & Refinement",
+      "backend": [
+        "backend/services/aiService.js",
+        "backend/services/itineraryFinalizer.js",
+        "backend/services/translationService.js",
+        "backend/controllers/tripController.js",
+        "backend/routes/tripRoutes.js"
+      ],
+      "frontend": [
+        "frontend/src/pages/TripPlanner.jsx",
+        "frontend/src/components/RefinementChat.jsx",
+        "frontend/src/components/EditActivityModal.jsx"
+      ]
+    },
+    {
+      "id": "M04",
+      "name": "Deterministic Budget & Currency Engine",
+      "backend": [
+        "backend/services/budgetService.js",
+        "backend/controllers/tripController.js"
+      ],
+      "frontend": [
+        "frontend/src/utils/budgetFormatters.js",
+        "frontend/src/components/BudgetSummaryPanel.jsx"
+      ]
+    },
+    {
+      "id": "M05",
+      "name": "Intercity Transportation & Geographic Resolution",
+      "backend": [
+        "backend/services/intercityTransportService.js",
+        "backend/services/locationResolutionService.js",
+        "backend/utils/geoUtils.js",
+        "backend/services/travelSearchService.js",
+        "backend/controllers/searchController.js",
+        "backend/routes/searchRoutes.js"
+      ],
+      "frontend": [
+        "frontend/src/components/TransportOptionsPanel.jsx",
+        "frontend/src/utils/transportRouteAvailability.js",
+        "frontend/src/pages/TravelSearch.jsx"
+      ]
+    },
+    {
+      "id": "M06",
+      "name": "Budget-Aware Accommodation Recommendations",
+      "backend": [
+        "backend/services/accommodationService.js"
+      ],
+      "frontend": [
+        "frontend/src/components/AccommodationRecommendations.jsx"
+      ]
+    },
+    {
+      "id": "M07",
+      "name": "Day-Wise Weather & Multi-Day Packing",
+      "backend": [
+        "backend/services/weatherService.js",
+        "backend/services/packingService.js",
+        "backend/server.js"
+      ],
+      "frontend": [
+        "frontend/src/components/WeatherWidget.jsx",
+        "frontend/src/components/PackingChecklist.jsx"
+      ]
+    },
+    {
+      "id": "M08",
+      "name": "Destination Explorer & Recommendations",
+      "backend": [
+        "backend/services/destinationRecommendationService.js",
+        "backend/controllers/searchController.js",
+        "backend/routes/searchRoutes.js"
+      ],
+      "frontend": [
+        "frontend/src/pages/ExploreDestinations.jsx",
+        "frontend/src/pages/Dashboard.jsx",
+        "frontend/src/utils/itineraryImages.js"
+      ]
+    },
+    {
+      "id": "M09",
+      "name": "Persistence, Saved Trips, Maps & Printable PDF Export",
+      "backend": [
+        "backend/models/Trip.js",
+        "backend/controllers/tripController.js"
+      ],
+      "frontend": [
+        "frontend/src/pages/MyTrips.jsx",
+        "frontend/src/components/PrintableItinerary.jsx",
+        "frontend/src/components/ItineraryMap.jsx"
+      ]
+    },
+    {
+      "id": "M10",
+      "name": "Group Coordination, Subgroups, Voting & Reconciliation",
+      "backend": [
+        "backend/models/GroupTrip.js",
+        "backend/controllers/groupTripController.js",
+        "backend/routes/groupTripRoutes.js",
+        "backend/services/groupTripService.js",
+        "backend/services/subgroupService.js",
+        "backend/services/groupAdaptiveService.js"
+      ],
+      "frontend": [
+        "frontend/src/pages/GroupTrip.jsx",
+        "frontend/src/components/GroupSubgroupPanel.jsx"
+      ]
+    },
+    {
+      "id": "M11",
+      "name": "Proactive Weather Monitor, Adaptive Replanning & Notifications",
+      "backend": [
+        "backend/services/adaptiveMonitorService.js",
+        "backend/services/adaptiveReplanService.js",
+        "backend/routes/adaptiveRoutes.js",
+        "backend/models/Notification.js",
+        "backend/models/PushSubscription.js",
+        "backend/services/notificationService.js",
+        "backend/routes/notificationRoutes.js"
+      ],
+      "frontend": [
+        "frontend/src/components/NotificationBell.jsx",
+        "frontend/src/components/AdaptiveTripAssistant.jsx",
+        "frontend/public/sw.js"
+      ]
+    },
+    {
+      "id": "M12",
+      "name": "Real-Time SOS, Socket.IO & Offline Safety",
+      "backend": [
+        "backend/sockets/groupTripSocket.js",
+        "backend/services/sosLocationService.js",
+        "backend/controllers/groupTripController.js"
+      ],
+      "frontend": [
+        "frontend/src/pages/GroupTrip.jsx",
+        "frontend/src/components/SafetyLocalPulse.jsx",
+        "frontend/src/utils/travelSafety.js",
+        "frontend/src/utils/emergencyContacts.js",
+        "frontend/public/sw.js"
+      ]
+    }
+  ]
+}

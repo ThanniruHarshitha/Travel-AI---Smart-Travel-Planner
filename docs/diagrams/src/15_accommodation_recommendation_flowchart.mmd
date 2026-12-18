@@ -1,0 +1,4 @@
+flowchart TD
+    Start["Effective stayTier + currency + count + days"] --> Rooms["roomsNeeded = ceil(count / 2), nights = max(days - 1, 1)"]
+    Rooms --> Rate["targetPerRoomNight = TIER_RATES[curr][stayTier].stayPerRoomNight"]
+    Rate --> Areas["Match destination areas & advisory guidance"]

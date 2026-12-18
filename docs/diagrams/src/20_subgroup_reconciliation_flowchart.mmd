@@ -1,0 +1,8 @@
+flowchart TD
+    Start["Shared Stay/Food/Transit/Intercity"] --> Minor["Convert to integer minor units (* 100)"]
+    Minor --> Split["Distribute shared floor(total/N) + 1 remainder"]
+    Split --> Sub["Add subgroup activities + 0.5*transport per extra subgroup"]
+    Sub --> Misc["Add miscBufferRatio per member"]
+    Misc --> Cap{"All members <= budgetCap?"}
+    Cap -->|Yes| Ready["allWithinCap = true"]
+    Cap -->|No| Block["Block organizer approval"]

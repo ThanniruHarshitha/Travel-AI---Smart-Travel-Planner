@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant AI as aiService
+    participant G1 as Groq (gpt-oss-120b)
+    participant G2 as Groq (gpt-oss-20b)
+    participant FB as synthesizeItinerary()
+    AI->>G1: callGroqChat (JSON schema)
+    G1-->>AI: Timeout / 400 / Over-budget
+    AI->>G2: Retry with gpt-oss-20b
+    G2-->>AI: Failure or exceeds maxBudget
+    AI->>FB: Deterministic procedural synthesis
+    FB-->>AI: Budget-compliant fallback itinerary

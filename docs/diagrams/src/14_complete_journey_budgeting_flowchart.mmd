@@ -1,0 +1,7 @@
+flowchart TD
+    Start["Source + Destination + Mode + JourneyType"] --> Geo["locationResolutionService (Haversine km)"]
+    Geo --> Est["intercityTransportService (Flight/Train/Bus/Car)"]
+    Est --> Scope{"includeIntercityInBudget?"}
+    Scope -->|No| DestOnly["budgetScope = destination_only"]
+    Scope -->|Yes| Reserve["Reserve journey cost; available = maxBudget - reserved"]
+    Reserve --> DestAlloc["Allocate destination budget <= available"]

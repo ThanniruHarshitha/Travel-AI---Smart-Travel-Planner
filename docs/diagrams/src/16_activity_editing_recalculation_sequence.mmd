@@ -1,0 +1,10 @@
+sequenceDiagram
+    actor U as User
+    participant TP as TripPlanner
+    participant TC as tripController
+    participant BS as budgetService
+    U->>TP: Edit/Add/Delete activity
+    TP->>TC: POST /api/trips/recalculate-budget
+    TC->>BS: buildAllocationFromEffectiveChoices (canonical rates)
+    TC->>BS: calculateBudgetOnly (preserves manual activity prices)
+    TC-->>TP: Updated estimatedCost + feasibility

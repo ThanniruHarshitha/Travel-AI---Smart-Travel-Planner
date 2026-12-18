@@ -1,0 +1,41 @@
+{
+  "frozenCommit": "2f791209f0381b39a6c62f8045146bcea6f5aafa",
+  "modelCount": 5,
+  "models": [
+    {
+      "name": "User",
+      "file": "backend/models/User.js",
+      "fields": ["name", "email (unique)", "password (bcrypt)", "preferredLanguage (en|hi|te)", "defaultCurrency (INR|USD)", "travelPreferences.{preferredTier, pace}", "createdAt"]
+    },
+    {
+      "name": "Trip",
+      "file": "backend/models/Trip.js",
+      "note": "Stores a single itinerary per document (strict OR enhanced). Primary & Enhanced plans are saved as separate Trip documents.",
+      "nestedSchemas": ["ActivitySchema", "DayPlanSchema", "PackingItemSchema", "CostValidationErrorSchema", "SourceCitationSchema"],
+      "fields": ["user", "source", "destination", "country", "transportPreference", "journeyType", "includeIntercityInBudget", "selfArrangedJourneyCost", "confirmPrepaidZeroJourney", "transportEstimate", "coordinates", "startDate", "endDate", "dateMode", "travelMonth", "duration", "budget", "planType (strict|enhanced|null)", "maxBudget", "travelers", "travelerCount", "interests", "summary", "estimatedCost", "upgradeDetails", "itinerary", "generationSource", "groundingUsed", "sources", "weatherSnapshot", "accommodationRecommendations", "completedDays", "adaptiveProposals", "adaptiveAlerts", "adaptiveRevisionHistory", "packingChecklist", "groupSnapshot", "itineraryVersion", "lastUpdatedAt", "createdAt"]
+    },
+    {
+      "name": "GroupTrip",
+      "file": "backend/models/GroupTrip.js",
+      "options": { "timestamps": true, "optimisticConcurrency": true },
+      "indexes": ["inviteCode (unique)", "creator", "members.user"],
+      "nestedSchemas": ["GroupMemberSchema", "ProposalVoteSchema", "SafetyAlertSchema", "ChangeRequestSchema"],
+      "fields": ["name", "creator", "inviteCode", "source", "destination", "country", "dateMode", "startDate", "endDate", "travelMonth", "duration", "budget", "currency", "transportPreference", "journeyType", "includeIntercityInBudget", "memberLimit (2..12)", "status (planning|finalized)", "members", "proposals.{recommended, compromise}", "votes.{recommended, compromise}", "activeProposalKey", "proposalVersion", "isProposalStale", "mediationSummary", "weatherSnapshot", "safetyAlerts", "changeRequests", "subgroupPlans", "itineraryVersion", "completedDays", "adaptiveProposals", "adaptiveAlerts", "adaptiveRevisionHistory", "finalizedTripId"]
+    },
+    {
+      "name": "Notification",
+      "file": "backend/models/Notification.js",
+      "options": { "timestamps": true },
+      "indexes": ["user + createdAt (-1)", "user + dedupeKey (unique, sparse)"],
+      "categories": ["weather_change", "adaptive_proposal", "group_change_request", "subgroup_assignment", "subgroup_approval", "group_revision", "sos_alert", "sos_acknowledgement", "sos_resolution", "safety_reminder"],
+      "fields": ["user", "category", "severity (info|warning|critical)", "title", "body", "tripId", "groupTripId", "alertId", "proposalId", "linkPath", "dedupeKey", "read", "readAt"]
+    },
+    {
+      "name": "PushSubscription",
+      "file": "backend/models/PushSubscription.js",
+      "options": { "timestamps": true },
+      "indexes": ["user + endpoint (unique)"],
+      "fields": ["user", "endpoint", "keys.{p256dh, auth}", "userAgent"]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+sequenceDiagram
+    participant M as Member / Monitor
+    participant S as groupAdaptiveService.js
+    participant DB as GroupTrip (optimisticConcurrency)
+    M->>S: proposeGroupAdaptiveRevision(affectedDays)
+    S->>DB: Snapshot baseItineraryVersion + mergeAdaptiveGroupItinerary()
+    Note over S: Completed days locked, unchanged activities keep IDs and votes
+    S->>DB: Push pending proposal (itineraryVersion unchanged)
+    M->>S: Organizer approves proposalId
+    S->>DB: Reject if baseItineraryVersion != current itineraryVersion (409)
+    S->>DB: Apply revisedItinerary, increment itineraryVersion, preserve completedDays

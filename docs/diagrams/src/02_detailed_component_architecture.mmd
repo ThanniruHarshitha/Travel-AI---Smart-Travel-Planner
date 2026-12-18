@@ -1,0 +1,16 @@
+flowchart TB
+    subgraph Frontend["Frontend (React 19 + Vite)"]
+      Pages["8 Routed Pages"] --> Comps["14 Components + NotificationBell"]
+      Comps --> Ctx["AuthContext & LanguageContext"]
+      Comps --> Utils["promptParser, budgetFormatters, travelSafety, emergencyContacts, itineraryImages"]
+      Utils --> API_Client["services/api.js"]
+      SW["public/sw.js (Web Push)"]
+    end
+    subgraph Backend["Backend (Node.js + Express)"]
+      Routes["6 Routers + /api/weather"] --> Ctrl["Controllers (auth, trip, search, groupTrip)"]
+      Ctrl --> CoreSvc["aiService, budgetService, itineraryFinalizer"]
+      Ctrl --> TravelSvc["intercityTransportService, locationResolutionService, accommodationService, destinationRecommendationService"]
+      Ctrl --> GroupSvc["groupTripService, subgroupService, groupAdaptiveService, sosLocationService"]
+      Ctrl --> MonitorSvc["adaptiveReplanService, adaptiveMonitorService, notificationService"]
+    end
+    API_Client --> Routes

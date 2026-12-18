@@ -1,0 +1,7 @@
+flowchart LR
+    M["Sorted Members (by userId)"] --> H{"Hard Constraint? (accessibility vs adventure, rest vs active)"}
+    H -->|"Conflict"| Z["compatible = false, score = 0"]
+    H -->|"Pass"| W["0.50*J(interests) + 0.20*budgetCompat + 0.15*paceCompat + 0.15*J(mustVisit)"]
+    W --> T{"score >= 0.45?"}
+    T -->|"Yes with ALL members in subgroup"| J["Join highest avg-score subgroup"]
+    T -->|"No"| N["Start new subgroup (Complete-Linkage)"]

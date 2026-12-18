@@ -1,0 +1,12 @@
+sequenceDiagram
+    actor U as Traveler
+    participant TP as TripPlanner.jsx
+    participant TC as tripController
+    participant BS as budgetService
+    participant AI as aiService
+    U->>TP: Submit trip parameters
+    TP->>TC: POST /api/trips/generate
+    TC->>BS: resolveJourneyBudgetContextAsync + analyzeBudgetFeasibility
+    TC->>AI: generateTravelPlans (Primary + Enhanced)
+    AI->>BS: allocateAdaptiveBudget & validateAndOptimizeBudget
+    TC-->>TP: 200 { strictPlan, enhancedPlan, weather, packing }

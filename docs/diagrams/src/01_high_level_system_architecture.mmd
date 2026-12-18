@@ -1,0 +1,10 @@
+flowchart LR
+    User["Traveler / Group Member"] --> FE["React 19 + Vite Frontend"]
+    FE -->|"REST + JWT"| API["Express 4.22 API (server.js)"]
+    FE <-->|"Socket.IO + JWT"| WS["GroupTrip & User Sockets"]
+    API --> SVC["Domain Services (18 modules)"]
+    SVC --> DB[("MongoDB Atlas + Mongoose")]
+    SVC -->|"SDK"| GROQ["Groq API (gpt-oss-120b / 20b)"]
+    SVC -->|"HTTPS"| OWM["OpenWeatherMap API"]
+    SVC -->|"HTTPS (Optional)"| SERP["SerpApi (Flights/Hotels)"]
+    FE -->|"Tiles / Lookup"| OSM["OpenStreetMap / Overpass"]

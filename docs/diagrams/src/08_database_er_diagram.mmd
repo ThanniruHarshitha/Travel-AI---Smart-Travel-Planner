@@ -1,0 +1,6 @@
+erDiagram
+    USER ||--o{ TRIP : owns
+    USER ||--o{ GROUPTRIP : creates_or_joins
+    USER ||--o{ NOTIFICATION : receives
+    USER ||--o{ PUSHSUBSCRIPTION : registers
+    GROUPTRIP ||--o| TRIP : finalizes_into

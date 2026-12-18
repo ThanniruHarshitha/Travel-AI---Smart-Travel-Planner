@@ -1,0 +1,9 @@
+flowchart TD
+    A["adaptiveMonitorService.js Timer"] --> B{"isRunning?"}
+    B -->|"Yes"| C["Skip cycle (overlap guard)"]
+    B -->|"No"| D["Query exact-date Trips & finalized GroupTrips"]
+    D --> E{"Interval elapsed? (6h upcoming / 30m active / 15m adverse)"}
+    E -->|"Yes"| F["fetchCachedWeather (10m TTL cache)"]
+    F --> G["detectWeatherChanges(prevSnapshot, nextSnapshot)"]
+    G --> H["2h Cooldown + Notification.dedupeKey unique sparse index"]
+    H --> I["Persist Notification + emit notification:new + privacy-safe Web Push"]

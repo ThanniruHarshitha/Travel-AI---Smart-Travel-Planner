@@ -1,0 +1,7 @@
+flowchart TD
+    Start["Inputs: tier, maxBudget, count, days, currency"] --> Floor["Compute MIN_FLOOR_RATES total"]
+    Floor --> Check{"maxBudget < floor?"}
+    Check -->|Yes| Inf["Return infeasible: true + shortfall"]
+    Check -->|No| Enum["Enumerate 64 (stay, food, transport) combos"]
+    Enum --> Score["Filter <= maxBudget & score comfort/activities"]
+    Score --> Best["Select highest-scoring combo & activityAllowance"]

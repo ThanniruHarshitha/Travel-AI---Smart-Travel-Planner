@@ -1,0 +1,6 @@
+flowchart LR
+    U["Users (Travelers / Organizers)"] -->|"Trip Params, Edits, Prefs, SOS"| Sys["TravelAI v2.1 System"]
+    Sys -->|"Dual Itineraries, Budgets, Maps, Alerts, PDFs"| U
+    Sys <-->|"Prompts / JSON"| Groq["Groq LLM"]
+    Sys <-->|"Forecasts"| OWM["OpenWeatherMap"]
+    Sys <-->|"Trips / Groups / Alerts"| DB[("MongoDB Atlas")]

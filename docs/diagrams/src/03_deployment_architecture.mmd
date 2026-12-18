@@ -1,0 +1,5 @@
+flowchart LR
+    Client["Browser (HTTPS / localhost:5173)"] -->|"SPA Static / Vite"| FEHost["Frontend Origin"]
+    Client -->|"REST / WebSocket"| BEHost["Node.js Express + Socket.IO (:5000)"]
+    BEHost -->|"TLS + SRV"| Atlas[("MongoDB Atlas Cluster")]
+    BEHost -->|"HTTPS"| Providers["Groq / OpenWeatherMap / SerpApi / Web Push"]

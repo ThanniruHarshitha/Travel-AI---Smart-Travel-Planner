@@ -1,0 +1,9 @@
+flowchart TD
+    A["Client Request /generate, /recalculate-budget, PUT /trips/:id"] --> B["tripController.js"]
+    B --> C["budgetService.parseAndValidateCost()"]
+    C -->|"Currency mismatch / negative / non-numeric"| D["Withhold total: validationStatus = currency_mismatch / invalid_activity_costs"]
+    C -->|"Valid & not ordinary meal/transit"| E["budgetService.buildAllocationFromEffectiveChoices()"]
+    E --> F["Derive authoritative rates from TIER_RATES / MIN_FLOOR_RATES"]
+    F --> G["Compute subtotal + tier miscBufferRatio"]
+    G --> H["Include reservedJourneyCost if includeIntercityInBudget = true"]
+    H --> I["Return server-verified components & totals"]

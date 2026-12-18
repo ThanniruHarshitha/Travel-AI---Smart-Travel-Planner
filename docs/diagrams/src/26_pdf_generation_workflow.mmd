@@ -1,0 +1,5 @@
+flowchart LR
+    State["Plan / Finalized GroupSnapshot"] --> Comp["PrintableItinerary.jsx"]
+    Comp --> Filter["Strip invite codes & SOS coords; label meals"]
+    Filter --> Print["window.print() + @media print CSS"]
+    Print --> PDF["Clean A4 Light-Theme PDF"]

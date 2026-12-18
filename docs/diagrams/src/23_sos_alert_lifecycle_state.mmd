@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Active: Activate SOS (GPS optional)
+    Active --> Stopped: Sender clicks Stop
+    Active --> Expired: 60-min server expiry
+    Active --> Resolved: Sender clicks Resolve
+    Stopped --> Active: Sender renews 60m
+    Expired --> Active: Sender renews 60m
+    Stopped --> Redacted: coordinateExpiresAt elapsed
+    Resolved --> Redacted: coordinateExpiresAt elapsed

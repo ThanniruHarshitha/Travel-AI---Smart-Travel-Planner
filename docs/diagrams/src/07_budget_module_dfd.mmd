@@ -1,0 +1,6 @@
+flowchart LR
+    Req["Trip Request + MaxBudget"] --> Feas["analyzeBudgetFeasibility()"]
+    Feas -->|"Feasible"| Alloc["allocateAdaptiveBudget()"]
+    Alloc --> AI["aiService (Groq / Fallback)"]
+    AI --> Val["validateAndOptimizeBudget()"]
+    Val -->|"Compliant"| Out["Primary + Selective Enhanced Plans"]

@@ -1,0 +1,9 @@
+flowchart TD
+    Tick["Scheduler Tick (15m/30m/6h)"] --> Lock{"isRunning?"}
+    Lock -->|Yes| Skip["Skip overlapping cycle"]
+    Lock -->|No| Query["Load exact-date Trips & finalized GroupTrips"]
+    Query --> Status{"Status: active / upcoming / completed?"}
+    Status -->|completed| Stop["Exclude trip"]
+    Status -->|active/upcoming| Cache["fetchCachedWeather() (10m TTL)"]
+    Cache --> Diff{"Threshold adverse or recovery?"}
+    Diff -->|Yes| Alert["Save adaptiveAlert + Proposal + Notification"]

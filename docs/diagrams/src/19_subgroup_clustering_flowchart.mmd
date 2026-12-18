@@ -1,0 +1,6 @@
+flowchart TD
+    Start["Members + Day Change Requests"] --> Norm["Normalize interests to canonical tags"]
+    Norm --> Pair["Pairwise score: 0.50*J + 0.20*B + 0.15*P + 0.15*M"]
+    Pair --> Hard{"Hard constraint conflict?"}
+    Hard -->|Yes| Split["Mark incompatible (no transitive chaining)"]
+    Hard -->|No| Link["Complete-linkage join if all members >= 0.45"]

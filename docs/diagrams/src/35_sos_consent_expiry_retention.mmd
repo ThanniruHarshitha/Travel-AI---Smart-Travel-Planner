@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Active: group-trip:safety-alert (type=sos, expiresAt=+60m, coordinateExpiresAt=+25h)
+    Active --> Active: group-trip:sos-location (<=12/60s, >=5m delta, not replayed)
+    Active --> Stopped: POST /:action=stop (isLive=false, coordinateExpiresAt=+24h)
+    Active --> Expired: now >= expiresAt (410 Gone)
+    Active --> Resolved: POST /:action=resolve
+    Stopped --> Redacted: now >= coordinateExpiresAt -> redactExpiredCoordinatesIfNeeded()
+    Expired --> Redacted: now >= coordinateExpiresAt -> coords=null, redacted=true
+    Resolved --> Redacted: now >= coordinateExpiresAt

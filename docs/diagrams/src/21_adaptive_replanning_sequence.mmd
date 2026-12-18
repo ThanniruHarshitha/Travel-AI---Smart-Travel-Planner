@@ -1,0 +1,9 @@
+sequenceDiagram
+    participant Mon as Monitor / User
+    participant Replan as adaptiveReplanService / groupAdaptiveService
+    participant DB as Trip / GroupTrip
+    Mon->>Replan: Disruption detected on Day D
+    Replan->>Replan: Lock completedDays & preserve unchanged IDs/votes
+    Replan->>DB: Store pending proposal (baseItineraryVersion)
+    Mon->>Replan: Approve proposal
+    Replan->>DB: Revalidate budget, increment itineraryVersion, log history

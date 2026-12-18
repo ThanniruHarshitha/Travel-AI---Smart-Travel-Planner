@@ -1,0 +1,25 @@
+classDiagram
+    class Trip {
+      +ObjectId user
+      +String destination
+      +Number maxBudget
+      +Mixed estimatedCost
+      +Array itinerary
+      +Mixed groupSnapshot
+      +Number itineraryVersion
+    }
+    class GroupTrip {
+      +String inviteCode
+      +Array members
+      +Mixed proposals
+      +Array safetyAlerts
+      +Array changeRequests
+      +Array subgroupPlans
+      +Number itineraryVersion
+    }
+    class Notification {
+      +ObjectId user
+      +String category
+      +String dedupeKey
+      +Boolean read
+    }

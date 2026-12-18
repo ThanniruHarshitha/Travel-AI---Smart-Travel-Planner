@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> Planning: Create Group (inviteCode)
+    Planning --> ProposalsGenerated: Organizer generates
+    ProposalsGenerated --> VotingAndMediation: Members vote / AI mediates
+    VotingAndMediation --> SubgroupSplit: Optional Day Split
+    SubgroupSplit --> Finalized: Organizer finalizes
+    ProposalsGenerated --> Finalized: Organizer finalizes
+    Finalized --> [*]

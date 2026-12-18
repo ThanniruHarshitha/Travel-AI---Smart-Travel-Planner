@@ -1,0 +1,11 @@
+flowchart TD
+    U["User"] --> P1["1.0 Auth & Profile"]
+    U --> P2["2.0 Trip & Budget Engine"]
+    U --> P3["3.0 Group & Subgroup Engine"]
+    U --> P4["4.0 Adaptive Monitor & Notifications"]
+    U --> P5["5.0 Safety & SOS Engine"]
+    P1 <--> D1[("Users")]
+    P2 <--> D2[("Trips")]
+    P3 <--> D3[("GroupTrips")]
+    P4 <--> D4[("Notifications / PushSubscriptions")]
+    P5 <--> D3

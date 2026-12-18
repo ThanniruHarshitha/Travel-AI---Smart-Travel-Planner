@@ -1,0 +1,13 @@
+sequenceDiagram
+    actor S as SOS Sender
+    participant SLP as SafetyLocalPulse.jsx
+    participant WS as groupTripSocket.js
+    participant R as Group Recipients
+    S->>SLP: Enable live GPS + Send SOS
+    SLP->>WS: group-trip:safety-alert (initial coords)
+    WS-->>R: Broadcast SOS + render single Leaflet marker
+    loop Every ~10s via watchPosition
+      SLP->>WS: group-trip:sos-location
+      WS->>WS: Validate bounds, ownership, expiry, >=5m delta
+      WS-->>R: Update existing marker (.setLatLng)
+    end

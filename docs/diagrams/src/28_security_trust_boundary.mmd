@@ -1,0 +1,10 @@
+flowchart LR
+    subgraph Untrusted["Untrusted Client Browser"]
+      UI["React State / Client Payloads"]
+    end
+    subgraph Trusted["Trusted Backend Trust Boundary"]
+      JWT["JWT protect & Socket Auth"] --> Authz["Ownership / Membership / Organizer Checks"]
+      Authz --> Canon["budgetService Canonical Rates & Minor-Unit Math"]
+      Authz --> Redact["SOS Expiry & Coordinate Redaction"]
+    end
+    UI -->|"Bearer JWT"| JWT

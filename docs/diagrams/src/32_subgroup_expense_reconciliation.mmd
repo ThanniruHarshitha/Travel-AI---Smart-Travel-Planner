@@ -1,0 +1,8 @@
+flowchart TD
+    A["Shared Costs in Minor Units (x100): Stay + Food + BaseTransport + Intercity + CommonActs"] --> B["baseShared = floor(totalSharedMinor / N), rem = R"]
+    B --> C["Distribute +1 minor unit to first R members"]
+    D["Per-Subgroup Costs: sgActs * sgCount + extraSplitTransport (0.5x/extra sg)"] --> E["Distribute within subgroup in minor units"]
+    C --> F["Member subtotalMinor = sharedMinor + sgMinor"]
+    E --> F
+    F --> G["miscMinor = round(subtotalMinor * miscBufferRatio)"]
+    G --> H["Check cap: totalMajor <= budgetCap; Sum(MemberTotals) === GroupTotal"]

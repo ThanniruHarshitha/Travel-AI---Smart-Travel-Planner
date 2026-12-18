@@ -1,0 +1,11 @@
+sequenceDiagram
+    actor U as User
+    participant FE as Login/Register
+    participant API as authController
+    participant DB as MongoDB User
+    U->>FE: Submit credentials
+    FE->>API: POST /api/auth/login
+    API->>DB: findOne({ email }) + bcrypt.compare
+    DB-->>API: User record
+    API-->>FE: 200 { token (JWT), user }
+    FE->>FE: Persist token in AuthContext

@@ -1,0 +1,12 @@
+sequenceDiagram
+    actor M as Group Member
+    participant UI as GroupTrip.jsx
+    participant CTRL as groupTripController
+    participant GS as groupTripService
+    M->>UI: Vote upvote/downvote
+    UI->>CTRL: POST /api/group-trips/:id/vote
+    CTRL-->>UI: Updated votes + socket group-trip:updated
+    M->>UI: Click AI Mediate
+    UI->>CTRL: POST /api/group-trips/:id/mediate
+    CTRL->>GS: calculateGroupFairness + Groq mediator
+    CTRL-->>UI: mediationSummary

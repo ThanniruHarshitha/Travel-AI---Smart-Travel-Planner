@@ -1,0 +1,8 @@
+flowchart TD
+    A["analyzeBudgetFeasibility()"] -->|"maxBudget < minimumFeasibleCost"| B["Return infeasible: true + shortfall"]
+    A -->|"Feasible"| C["startIdx = TIER_ORDER.indexOf(preferredTier)"]
+    C --> D["Enumerate (s,f,t) in [startIdx..3]^3: 64 / 27 / 8 candidates"]
+    D --> E["miscRatio = min(s.misc, f.misc, t.misc); filter baseTotal <= maxBudget"]
+    E --> F["Compute exact actAllow via floor + rounding guard"]
+    F --> G["score = 100 - stepPenalty - transportImbalance + activityBonus"]
+    G --> H["Tie-break: max score -> max actAllow -> min sIdx"]
