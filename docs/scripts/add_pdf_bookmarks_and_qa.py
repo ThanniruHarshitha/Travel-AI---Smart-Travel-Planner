@@ -5,8 +5,8 @@ import pymupdf as fitz
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCS_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
-PDF_PATH = os.path.join(DOCS_DIR, "TravelAI_Complete_Knowledge_Base.pdf")
-MD_PATH = os.path.join(DOCS_DIR, "TravelAI_Complete_Knowledge_Base.md")
+PDF_PATH = os.path.join(DOCS_DIR, "Technical_Handbook.pdf")
+MD_PATH = os.path.join(DOCS_DIR, "Technical_Handbook.md")
 OUT_DIR = os.path.join(os.environ.get("TEMP", "/tmp"), "travelai_pdf_qa")
 os.makedirs(OUT_DIR, exist_ok=True)
 

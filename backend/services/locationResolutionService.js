@@ -10,7 +10,7 @@
  * 6. Never fabricate India-center or arbitrary coordinates for unresolved locations.
  */
 
-const { KNOWN_COORDINATES } = require('../utils/geoUtils');
+const { KNOWN_COORDINATES, DESTINATION_ALIASES } = require('../utils/geoUtils');
 
 const INTERCITY_LOCATIONS = {
   ...KNOWN_COORDINATES,
@@ -120,7 +120,8 @@ function mapCountryCode(code) {
 function resolveCuratedLocation(rawInput) {
   if (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) return null;
   const trimmed = rawInput.trim();
-  const key = normalizeLocationKey(trimmed);
+  const rawKey = normalizeLocationKey(trimmed);
+  const key = DESTINATION_ALIASES[rawKey] || rawKey;
   const match = INTERCITY_LOCATIONS[key];
   if (!match) return null;
 

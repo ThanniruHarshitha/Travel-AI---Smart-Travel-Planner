@@ -153,6 +153,7 @@ function aggregateForecastByLocalDate(list, tzOffsetSec = 0) {
 async function getDestinationWeather(destinationName, { dateMode = null, startDate = null, endDate = null, travelMonth = null, duration = 3, fetchImpl = fetch } = {}) {
   const norm = normalizeDestination(destinationName);
   const cityKey = norm.normalized.toLowerCase();
+  const weatherQuery = norm.weatherQuery || norm.normalized;
   const retrievedAt = new Date().toISOString();
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
 
@@ -171,9 +172,9 @@ async function getDestinationWeather(destinationName, { dateMode = null, startDa
   let tzOffsetSec = 0;
 
   const apiKey = process.env.WEATHER_API_KEY && process.env.WEATHER_API_KEY.trim();
-  if (apiKey) {
+  if (apiKey && weatherQuery) {
     try {
-      const currentUrl = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(norm.normalized)}&appid=${apiKey}&units=metric`;
+      const currentUrl = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(weatherQuery)}&appid=${apiKey}&units=metric`;
       const cRes = await fetchImpl(currentUrl, { signal: AbortSignal.timeout(5000) });
       if (cRes.ok) {
         const cData = await cRes.json();
@@ -197,7 +198,7 @@ async function getDestinationWeather(destinationName, { dateMode = null, startDa
 
     if (effectiveMode === 'exact') {
       try {
-        const forecastUrl = `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(norm.normalized)}&appid=${apiKey}&units=metric`;
+        const forecastUrl = `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(weatherQuery)}&appid=${apiKey}&units=metric`;
         const fRes = await fetchImpl(forecastUrl, { signal: AbortSignal.timeout(5000) });
         if (fRes.ok) {
           const fData = await fRes.json();
@@ -320,8 +321,10 @@ async function getDestinationWeather(destinationName, { dateMode = null, startDa
       : forecastDaysCount === daysCount
       ? `5-day OpenWeatherMap forecast covers all ${daysCount} trip days.`
       : forecastDaysCount > 0
-      ? `OpenWeatherMap forecast covers ${forecastDaysCount} of ${daysCount} trip days; remaining days use seasonal estimates.`
-      : `Trip dates (${startDateStr}) are outside the 5-day OpenWeatherMap forecast window; showing seasonal guidance.`;
+      ? `OpenWeatherMap forecast covers ${forecastDaysCount} of ${daysCount} trip days; remaining days ${seasonalDaysCount > 0 ? 'use seasonal estimates' : 'are unavailable'}.`
+      : seasonalDaysCount > 0
+      ? `Trip dates (${startDateStr}) are outside the 5-day OpenWeatherMap forecast window; showing seasonal guidance.`
+      : `Weather forecast and seasonal guidance are currently unavailable for ${norm.normalized} (${startDateStr || 'selected dates'}).`;
 
   // Legacy-compatible top-level summary fields
   const firstDay = tripWeather[0] || {};

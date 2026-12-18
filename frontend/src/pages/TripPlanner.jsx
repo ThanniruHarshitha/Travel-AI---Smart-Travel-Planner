@@ -569,7 +569,7 @@ const TripPlanner = () => {
         travelerCount: dualPlanData.travelerCount || travelerCount,
         maxBudget: effectiveMaxBudget,
         upgradeDetails: selectedPlanType === 'enhanced' ? (dualPlanData.upgradeDetails || undefined) : undefined,
-        generationSource: dualPlanData.generationSource || 'procedural-fallback',
+        generationSource: currentPlan?.generationSource || (dualPlanData.generationSource === 'groq-partial-fallback' ? 'groq-standard' : dualPlanData.generationSource) || 'procedural-fallback',
         groundingUsed: !!dualPlanData.groundingUsed,
         sources: dualPlanData.sources || [],
         weatherSnapshot: dualPlanData.weatherSnapshot || null,
@@ -1702,26 +1702,35 @@ const TripPlanner = () => {
           <div className="itinerary-container">
             {/* Grounding Status & Source Citations Bar */}
             <div className="grounding-status-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className={`grounding-badge ${
-                  dualPlanData.generationSource === 'ai-grounded' ? 'badge-grounded' :
-                  dualPlanData.generationSource === 'groq-standard' ? 'badge-groq' :
-                  dualPlanData.generationSource === 'ai-standard' ? 'badge-ai-standard' : 'badge-procedural'
-                }`}>
-                  {dualPlanData.generationSource === 'ai-grounded' ? 'AI-Generated Itinerary (Web Context)' :
-                   dualPlanData.generationSource === 'groq-standard' ? 'AI-Generated Itinerary (Groq GPT-OSS 120B)' :
-                   dualPlanData.generationSource === 'ai-standard' ? 'AI-Generated Itinerary' : 'Curated Fallback Itinerary'}
-                </span>
-                <span style={{ color: 'var(--text-secondary)' }}>
-                  {dualPlanData.generationSource === 'ai-grounded' 
-                    ? 'Synthesized with real-time web research' 
-                    : dualPlanData.generationSource === 'groq-standard'
-                    ? 'AI-generated via Groq high-speed inference'
-                    : dualPlanData.generationSource === 'ai-standard'
-                    ? 'AI-generated with verified destination model'
-                    : 'Curated offline synthesis engine'}
-                </span>
-              </div>
+              {(() => {
+                const activeSource = currentPlan?.generationSource || dualPlanData.generationSource || 'procedural-fallback';
+                return (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span className={`grounding-badge ${
+                    activeSource === 'ai-grounded' ? 'badge-grounded' :
+                    activeSource === 'groq-standard' ? 'badge-groq' :
+                    activeSource === 'groq-partial-fallback' ? 'badge-ai-standard' :
+                    activeSource === 'ai-standard' ? 'badge-ai-standard' : 'badge-procedural'
+                  }`}>
+                    {activeSource === 'ai-grounded' ? 'AI-Generated Itinerary (Web Context)' :
+                     activeSource === 'groq-standard' ? 'AI-Generated Itinerary (Groq GPT-OSS 120B)' :
+                     activeSource === 'groq-partial-fallback' ? 'Mixed AI & Fallback Itinerary' :
+                     activeSource === 'ai-standard' ? 'AI-Generated Itinerary' : 'Curated Fallback Itinerary'}
+                  </span>
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {activeSource === 'ai-grounded' 
+                      ? 'Synthesized with real-time web research' 
+                      : activeSource === 'groq-standard'
+                      ? 'AI-generated via Groq high-speed inference'
+                      : activeSource === 'groq-partial-fallback'
+                      ? 'Active plan reflects partial AI/fallback synthesis'
+                      : activeSource === 'ai-standard'
+                      ? 'AI-generated with verified destination model'
+                      : 'Curated offline synthesis engine'}
+                  </span>
+                </div>
+                );
+              })()}
 
               {(() => {
                 const activeStatus = getBudgetStatusInfo({

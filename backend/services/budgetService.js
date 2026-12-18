@@ -829,11 +829,15 @@ function allocateSelectiveEnhancedBudget({
     }
   }
 
+  const fallbackLuxuryRates = getTierRatesForComponent(currCode, 'luxury');
   const chosen = best || {
     sTier: 'luxury', fTier: 'luxury', tTier: 'luxury',
-    sRates: getTierRatesForComponent(currCode, 'luxury'),
-    fRates: getTierRatesForComponent(currCode, 'luxury'),
-    tRates: getTierRatesForComponent(currCode, 'luxury'),
+    sRates: fallbackLuxuryRates,
+    fRates: fallbackLuxuryRates,
+    tRates: fallbackLuxuryRates,
+    stay: Math.round(fallbackLuxuryRates.stayPerRoomNight * roomsNeeded * nights),
+    food: Math.round(fallbackLuxuryRates.foodPerPersonDay * count * days),
+    transport: Math.round(fallbackLuxuryRates.transportPerGroupDay * days),
     miscRatio: 0.10
   };
 
@@ -857,6 +861,12 @@ function allocateSelectiveEnhancedBudget({
     transportTier: chosen.tTier,
     indicativeTarget: targetVal,
     enhancedActivityAllowance,
+    components: {
+      stay: chosen.stay,
+      food: chosen.food,
+      transport: chosen.transport,
+      miscRatio: chosen.miscRatio
+    },
     effectiveRates: {
       stayPerRoomNight: chosen.sRates.stayPerRoomNight,
       foodPerPersonDay: chosen.fRates.foodPerPersonDay,

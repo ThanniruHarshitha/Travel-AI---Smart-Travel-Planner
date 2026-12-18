@@ -13,9 +13,10 @@ const { chromium } = require(path.join(DOCGEN_NODE_MODULES, 'playwright-core'));
 
 const ROOT_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
 const DOCS_DIR = path.join(ROOT_DIR, 'docs');
-const MD_PATH = path.join(DOCS_DIR, 'TravelAI_Complete_Knowledge_Base.md');
-const PDF_PATH = path.join(DOCS_DIR, 'TravelAI_Complete_Knowledge_Base.pdf');
-const TXT_PATH = path.join(DOCS_DIR, 'TravelAI_Complete_Knowledge_Base.txt');
+const MD_PATH = path.join(DOCS_DIR, 'Technical_Handbook.md');
+const PDF_PATH = path.join(DOCS_DIR, 'Technical_Handbook.pdf');
+const WRITE_TXT = process.argv.includes('--txt');
+const TXT_PATH = path.join(process.env.TEMP || 'C:\\Users\\HP\\AppData\\Local\\Temp', 'Technical_Handbook.txt');
 const TEMP_HTML_PATH = path.join(process.env.TEMP || 'C:\\Users\\HP\\AppData\\Local\\Temp', 'travelai_docgen', 'knowledge_base_print.html');
 
 function slugify(text) {
@@ -79,8 +80,10 @@ async function main() {
   }
 
   const rawMd = fs.readFileSync(MD_PATH, 'utf8');
-  fs.writeFileSync(TXT_PATH, buildPlainText(rawMd), 'utf8');
-  console.log(`Wrote plain text: ${TXT_PATH}`);
+  if (WRITE_TXT) {
+    fs.writeFileSync(TXT_PATH, buildPlainText(rawMd), 'utf8');
+    console.log(`Wrote optional plain text: ${TXT_PATH}`);
+  }
 
   // Strip the top-level # title if present so cover page stays clean
   const contentMd = rawMd.replace(/^#\s+[^\n]+\n/, '');

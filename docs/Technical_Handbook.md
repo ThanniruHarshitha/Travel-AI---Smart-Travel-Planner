@@ -45,31 +45,31 @@ TravelAI is structured as a three-tier web application with strict separation be
 2. **Application & Deterministic Service Layer (`backend/`):** An Express 4 REST API (`54` mounted endpoints across `server.js` and `6` route modules) paired with an authenticated Socket.IO server (`groupTripSocket.js`), `4` controllers, `authMiddleware.js`, and `18` single-responsibility domain services.
 3. **Persistence & External Provider Layer:** MongoDB Atlas via Mongoose (`5` models: `User`, `Trip`, `GroupTrip`, `Notification`, `PushSubscription`), Groq API (`groq-sdk`), OpenWeatherMap (current weather, 5-day/3-hour forecast, and geocoding), optional SerpApi (`SERPAPI_API_KEY` in `travelSearchService.js`), and optional VAPID Web Push (`web-push`).
 
-[Figure: Figure 1: High-Level System Architecture — diagrams/rendered/01_high_level_system_architecture.svg]
+![Figure 1: High-Level System Architecture](diagrams/rendered/01_high_level_system_architecture.svg)
 
 *Figure 1 depicts the high-level three-tier architecture. The React 19 client communicates with the Express 4.22.3 + Socket.IO 4.8.4 backend over REST (`Bearer JWT`) and authenticated WebSockets. Within the backend, requests flow through route guards into controllers and the 18 domain services before reading or writing MongoDB Atlas or invoking Groq, OpenWeatherMap, and optional SerpApi over HTTPS.*
 
-[Figure: Figure 2: Detailed Component Architecture — diagrams/rendered/02_detailed_component_architecture.svg]
+![Figure 2: Detailed Component Architecture](diagrams/rendered/02_detailed_component_architecture.svg)
 
 *Figure 2 maps concrete frontend pages (`8`), components (`15`), and utilities (`6`) to backend route modules (`6`), controllers (`4`), and services (`18`). Notably, `budgetService.js` acts as the shared financial authority invoked by `aiService.js`, `tripController.js`, `groupTripService.js`, `subgroupService.js`, `destinationRecommendationService.js`, and `adaptiveReplanService.js`.*
 
-[Figure: Figure 3: Deployment Architecture — diagrams/rendered/03_deployment_architecture.svg]
+![Figure 3: Deployment Architecture](diagrams/rendered/03_deployment_architecture.svg)
 
 *Figure 3 illustrates the runtime deployment topology. The browser client loads the Vite-built SPA and establishes REST + WebSocket connections to the single-instance Node.js server (`PORT 5000`), which maintains persistent `TLS + SRV` connections to MongoDB Atlas and outbound HTTPS connections to external APIs. Because `adaptiveMonitorService.js` uses an in-process `isRunning` guard, horizontal multi-instance deployment would require externalizing scheduler locks.*
 
-[Figure: Figure 4: Use Case Diagram — diagrams/rendered/04_use_case_diagram.svg]
+![Figure 4: Use Case Diagram](diagrams/rendered/04_use_case_diagram.svg)
 
 *Figure 4 summarizes system capabilities across four actors: Individual Travelers (NLP planning, dual-plan generation, editing, refinement, PDF export), Group Organizers (group creation, proposal generation, mediation, subgroup approval, finalization), Group Members (preferences, voting, change requests, subgroup responses, SOS), and the Automated Weather Monitor.*
 
-[Figure: Figure 5: Context-Level Data Flow Diagram — diagrams/rendered/05_context_level_dfd.svg]
+![Figure 5: Context-Level Data Flow Diagram](diagrams/rendered/05_context_level_dfd.svg)
 
 *Figure 5 presents the Level-0 Context DFD. User inputs (prompts, budgets, preferences, edits, SOS beacons) enter the TravelAI boundary; validated dual itineraries, budgets, maps, notifications, and printouts return to users while external APIs exchange JSON prompts, forecasts, geocoding, and persisted MongoDB documents.*
 
-[Figure: Figure 6: Level-1 Data Flow Diagram — diagrams/rendered/06_level1_dfd.svg]
+![Figure 6: Level-1 Data Flow Diagram](diagrams/rendered/06_level1_dfd.svg)
 
 *Figure 6 decomposes TravelAI into five core data processes—1.0 Auth & Profile, 2.0 Trip & Budget Engine, 3.0 Group & Subgroup Engine, 4.0 Proactive Weather Monitor & Notifications, and 5.0 Safety & SOS—showing exact reads/writes against the five MongoDB collections.*
 
-[Figure: Figure 7: Frontend Navigation Map — diagrams/rendered/27_frontend_navigation_map.svg]
+![Figure 7: Frontend Navigation Map](diagrams/rendered/27_frontend_navigation_map.svg)
 
 *Figure 7 traces React Router navigation across public (`/login`, `/register`) and protected routes (`/dashboard`, `/plan-trip`, `/explore-destinations`, `/travel-search`, `/group-trips`, `/my-trips`). Clicking the Explore Destinations card on `Dashboard.jsx` navigates directly to `/explore-destinations` via React Router rather than scrolling in-page.*
 
@@ -90,7 +90,7 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Backend (`User.js`, `authController.js`, `authRoutes.js`, `authMiddleware.js`):** Hashes passwords using `bcryptjs` (10 salt rounds), signs HS256 JWTs using `JWT_SECRET`, validates bearer tokens in `protect`, and updates profile preferences via `PUT /api/auth/profile`.
 - **Interactions & Edge Cases:** Every protected module (`M03`–`M12`) depends on `req.user` populated by `authMiddleware.js`. Duplicate email registration returns HTTP `400`; invalid credentials or expired/malformed JWTs return HTTP `401`.
 
-[Figure: Figure 8: Authentication Sequence — diagrams/rendered/10_authentication_sequence.svg]
+![Figure 8: Authentication Sequence](diagrams/rendered/10_authentication_sequence.svg)
 
 *Figure 8 traces credential submission from `Login.jsx` through `authController.js` and `bcrypt.compare` against MongoDB `User`, returning a signed JWT cached by `AuthContext.jsx`.*
 
@@ -116,15 +116,15 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
   5. `finalizeItinerary()` normalizes slot names (`Morning`, `Afternoon`, `Evening`), strips duplicate slot prefixes, resolves morning-sunset / evening-sunrise contradictions (preserving `userEdited: true` items), and recomputes `dayTotal`.
   6. `RefinementChat.jsx` (`POST /api/trips/refine`) and `translationService.js` (`POST /api/trips/translate`) allow post-generation updates and `en`/`hi`/`te` translation.
 
-[Figure: Figure 9: AI Itinerary Generation Sequence — diagrams/rendered/11_itinerary_generation_sequence.svg]
+![Figure 9: AI Itinerary Generation Sequence](diagrams/rendered/11_itinerary_generation_sequence.svg)
 
 *Figure 9 depicts the full `/api/trips/generate` orchestration across `TripPlanner.jsx`, `tripController.js`, `budgetService.js`, `aiService.js`, `weatherService.js`, and `packingService.js`.*
 
-[Figure: Figure 10: AI Retry and Procedural Fallback Sequence — diagrams/rendered/12_ai_fallback_sequence.svg]
+![Figure 10: AI Retry and Procedural Fallback Sequence](diagrams/rendered/12_ai_fallback_sequence.svg)
 
 *Figure 10 shows the two-step Groq retry (`openai/gpt-oss-120b` $\to$ `openai/gpt-oss-20b`) and deterministic fallback to `synthesizeItinerary()`.*
 
-[Figure: Figure 11: Activity Editing and Recalculation Sequence — diagrams/rendered/16_activity_editing_recalculation_sequence.svg]
+![Figure 11: Activity Editing and Recalculation Sequence](diagrams/rendered/16_activity_editing_recalculation_sequence.svg)
 
 *Figure 11 traces manual activity edits in `EditActivityModal.jsx` through `POST /api/trips/recalculate-budget`, where `buildAllocationFromEffectiveChoices()` re-derives canonical rates server-side.*
 
@@ -132,19 +132,19 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Acts as the sole financial authority across generation, refinement, editing, transport switching, and persistence.
 - **Implementation (`budgetService.js`, `tripController.js`, `budgetFormatters.js`, `BudgetSummaryPanel.jsx`):** Enforces pre-generation floor feasibility (`MIN_FLOOR_RATES`), 4-tier mixed allocation (`TIER_RATES`), strict currency parsing (`parseAndValidateCost`, flagging `currency_mismatch`, `mixed_currency`, `unsupported_currency`, `negative_cost`), ordinary meal/transit double-counting exclusion (`isOrdinaryFoodOrTransport`), and server-side tamper rejection (`buildAllocationFromEffectiveChoices` ignores client-supplied component totals).
 
-[Figure: Figure 12: Budget Module Data Flow — diagrams/rendered/07_budget_module_dfd.svg]
+![Figure 12: Budget Module Data Flow](diagrams/rendered/07_budget_module_dfd.svg)
 
 *Figure 12 illustrates data movement inside `budgetService.js` from raw itinerary/tier inputs to validated breakdown strings and status flags.*
 
-[Figure: Figure 13: Complete Financial Validation Lifecycle — diagrams/rendered/29_financial_validation_lifecycle.svg]
+![Figure 13: Complete Financial Validation Lifecycle](diagrams/rendered/29_financial_validation_lifecycle.svg)
 
 *Figure 13 shows the mandatory server-side validation gate executed on `/generate`, `/recalculate-budget`, `POST /api/trips`, and `PUT /api/trips/:id`.*
 
-[Figure: Figure 14: Adaptive Budget Allocation Flowchart — diagrams/rendered/13_budget_allocation_flowchart.svg]
+![Figure 14: Adaptive Budget Allocation Flowchart](diagrams/rendered/13_budget_allocation_flowchart.svg)
 
 *Figure 14 shows the feasibility gate branching into uncapped tier lookup versus bounded 4-tier enumeration.*
 
-[Figure: Figure 15: Adaptive Scoring and Candidate Selection — diagrams/rendered/30_adaptive_scoring_selection.svg]
+![Figure 15: Adaptive Scoring and Candidate Selection](diagrams/rendered/30_adaptive_scoring_selection.svg)
 
 *Figure 15 details how feasible candidates are scored (`100 - stepPenalty - transportImbalance + activityBonus`) and tie-broken.*
 
@@ -153,7 +153,7 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Implementation (`intercityTransportService.js`, `locationResolutionService.js`, `geoUtils.js`, `travelSearchService.js`, `searchController.js`, `TransportOptionsPanel.jsx`, `transportRouteAvailability.js`, `TravelSearch.jsx`):** Resolves curated cities (`INTERCITY_LOCATIONS`) or queries OpenWeatherMap Geocoding (`WEATHER_API_KEY`, cached in `geocodeCache`, detecting `ambiguous_location`), computes Haversine air distance and `1.22x` road distance, evaluates route availability (`island`, `noAirport`, `noRail`, `OVERLAND_GROUPS`), and estimates Flight/Train/Bus/Car ranges.
 - **Numerical Mode-Switching Example (`[Historical Verified Evidence]`):** For `Hyderabad -> Goa` (3 days, 2 travelers, `maxBudget = ₹25,000`), destination expenses total `₹16,853`. With Train (`₹5,822` round-trip), `completeEstimatedTotal = ₹22,675`. Switching to Flight (`₹21,992`) updates `reservedJourneyCost` while keeping `destinationTotal = ₹16,853` invariant; switching back to Train restores `₹22,675`.
 
-[Figure: Figure 16: Complete Journey Budgeting Flowchart — diagrams/rendered/14_complete_journey_budgeting_flowchart.svg]
+![Figure 16: Complete Journey Budgeting Flowchart](diagrams/rendered/14_complete_journey_budgeting_flowchart.svg)
 
 *Figure 16 shows how `resolveJourneyBudgetContextAsync()` reserves `reservedJourneyCost` before passing `availableDestinationBudget` to destination tier allocation.*
 
@@ -161,7 +161,7 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Translates numerical stay allocations into actionable neighborhood guidance without fabricating hotel names or live room tariffs.
 - **Implementation (`accommodationService.js`, `AccommodationRecommendations.jsx`):** Derives `roomsNeeded = ceil(travelerCount / 2)` and `nights = max(duration - 1, 1)` from `budgetService.js`, selects `CURATED_AREAS` (Goa, Manali, Jaipur, Srisailam, Paris) or `buildGenericStrategies()`, and generates date-aware Google Hotels, Booking.com, and MakeMyTrip links (plus optional SerpApi hotel search in `travelSearchService.js`).
 
-[Figure: Figure 17: Accommodation Recommendation Flowchart — diagrams/rendered/15_accommodation_recommendation_flowchart.svg]
+![Figure 17: Accommodation Recommendation Flowchart](diagrams/rendered/15_accommodation_recommendation_flowchart.svg)
 
 *Figure 17 maps effective stay tier, traveler group type, and date mode to neighborhood strategies and external discovery links.*
 
@@ -177,7 +177,7 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Enables saving, reloading, mapping, and printing finalized itineraries.
 - **Implementation (`Trip.js`, `tripController.js`, `MyTrips.jsx`, `PrintableItinerary.jsx`, `ItineraryMap.jsx`):** Saves Primary (`strict`) and Enhanced (`enhanced`) plans as **separate `Trip` documents**, renders Leaflet + keyless OpenStreetMap tiles with approximate-coordinate disclaimers, and formats dedicated `@media print` layouts in `PrintableItinerary.jsx`.
 
-[Figure: Figure 18: Printable PDF Export Workflow — diagrams/rendered/26_pdf_generation_workflow.svg]
+![Figure 18: Printable PDF Export Workflow](diagrams/rendered/26_pdf_generation_workflow.svg)
 
 *Figure 18 illustrates how `PrintableItinerary.jsx` strips interactive UI controls and sensitive SOS/invite metadata before invoking `window.print()`.*
 
@@ -185,31 +185,31 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Coordinates `2..12` travelers with divergent budgets, paces, dietary needs, and interests.
 - **Implementation (`GroupTrip.jsx`, `GroupSubgroupPanel.jsx`, `GroupTrip.js`, `groupTripController.js`, `groupTripService.js`, `subgroupService.js`, `groupAdaptiveService.js`):** Supports invite-code joining, dual proposals (`recommended`, `compromise`), voting, fairness scoring, deterministic greedy subgroup partitioning with complete-linkage compatibility constraints (`17:30` regrouping checkpoints), and exact minor-unit (`x100`) expense reconciliation.
 
-[Figure: Figure 19: Group Trip Lifecycle State Diagram — diagrams/rendered/17_group_trip_lifecycle_state.svg]
+![Figure 19: Group Trip Lifecycle State Diagram](diagrams/rendered/17_group_trip_lifecycle_state.svg)
 
 *Figure 19 models the `GroupTrip` lifecycle from `planning` through voting, mediation, subgroup splitting, and `finalized` state.*
 
-[Figure: Figure 20: Voting and Mediation Sequence — diagrams/rendered/18_voting_and_mediation_sequence.svg]
+![Figure 20: Voting and Mediation Sequence](diagrams/rendered/18_voting_and_mediation_sequence.svg)
 
 *Figure 20 traces proposal voting, organizer mediation, and real-time `group-trip:updated` Socket.IO room broadcasts.*
 
-[Figure: Figure 21: Group Compatibility Matrix and Hard Constraints — diagrams/rendered/31_group_compatibility_matrix.svg]
+![Figure 21: Group Compatibility Matrix and Hard Constraints](diagrams/rendered/31_group_compatibility_matrix.svg)
 
 *Figure 21 shows hard-constraint screening followed by weighted pairwise compatibility (`>= 0.45`).*
 
-[Figure: Figure 22: Subgroup Clustering Flowchart — diagrams/rendered/19_subgroup_clustering_flowchart.svg]
+![Figure 22: Subgroup Clustering Flowchart](diagrams/rendered/19_subgroup_clustering_flowchart.svg)
 
 *Figure 22 depicts deterministic complete-linkage assignment sorted by `userId`.*
 
-[Figure: Figure 23: Subgroup Reconciliation Flowchart — diagrams/rendered/20_subgroup_reconciliation_flowchart.svg]
+![Figure 23: Subgroup Reconciliation Flowchart](diagrams/rendered/20_subgroup_reconciliation_flowchart.svg)
 
 *Figure 23 illustrates afternoon subgroup splitting, `17:30` regrouping, and shared vs split expense reconciliation.*
 
-[Figure: Figure 24: Shared and Subgroup Expense Reconciliation — diagrams/rendered/32_subgroup_expense_reconciliation.svg]
+![Figure 24: Shared and Subgroup Expense Reconciliation](diagrams/rendered/32_subgroup_expense_reconciliation.svg)
 
 *Figure 24 details minor-unit (`x100`) distribution and individual `budgetCap` compliance checks.*
 
-[Figure: Figure 25: Versioned Group Adaptive Revisions — diagrams/rendered/33_versioned_group_revisions.svg]
+![Figure 25: Versioned Group Adaptive Revisions](diagrams/rendered/33_versioned_group_revisions.svg)
 
 *Figure 25 shows `baseItineraryVersion` optimistic concurrency checks (`409` on stale approvals) and vote preservation.*
 
@@ -217,19 +217,19 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Detects severe weather shifts on upcoming/active trips and proposes safe indoor replacements without overwriting completed days.
 - **Implementation (`adaptiveMonitorService.js`, `adaptiveReplanService.js`, `adaptiveRoutes.js`, `Notification.js`, `PushSubscription.js`, `notificationService.js`, `notificationRoutes.js`, `NotificationBell.jsx`, `AdaptiveTripAssistant.jsx`, `public/sw.js`):** Polls exact-date trips (`6h` upcoming / `30m` active / `15m` adverse) using a `10m` forecast cache and `2h` cooldown, persists deduplicated `Notification` documents, emits `notification:new`, and sends optional privacy-safe Web Push payloads via `sw.js` (`push` + `notificationclick` listeners only; no offline asset caching).
 
-[Figure: Figure 26: Proactive Weather Monitoring Activity — diagrams/rendered/22_weather_monitoring_activity.svg]
+![Figure 26: Proactive Weather Monitoring Activity](diagrams/rendered/22_weather_monitoring_activity.svg)
 
 *Figure 26 traces trip eligibility filtering, cached forecast fetching, change detection, and notification dispatch.*
 
-[Figure: Figure 27: Weather Scheduler and Notification Deduplication — diagrams/rendered/34_weather_scheduler_deduplication.svg]
+![Figure 27: Weather Scheduler and Notification Deduplication](diagrams/rendered/34_weather_scheduler_deduplication.svg)
 
 *Figure 27 highlights the `isRunning` overlap guard, `10m` cache, `2h` cooldown, and `(user, dedupeKey)` unique sparse index.*
 
-[Figure: Figure 28: Individual Adaptive Replanning Sequence — diagrams/rendered/21_adaptive_replanning_sequence.svg]
+![Figure 28: Individual Adaptive Replanning Sequence](diagrams/rendered/21_adaptive_replanning_sequence.svg)
 
 *Figure 28 shows weather disruption detection, completed-day locking, and automatic budget recalculation upon approval.*
 
-[Figure: Figure 29: Notification and Web Push Sequence — diagrams/rendered/25_notification_web_push_sequence.svg]
+![Figure 29: Notification and Web Push Sequence](diagrams/rendered/25_notification_web_push_sequence.svg)
 
 *Figure 29 illustrates dual-channel delivery via Socket.IO `notification:new` and coordinate-free Web Push payloads.*
 
@@ -237,15 +237,15 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Purpose & Problem:** Provides group travelers with consent-bounded live safety beacons and deterministic emergency contact directories.
 - **Implementation (`groupTripSocket.js`, `sosLocationService.js`, `groupTripController.js`, `GroupTrip.jsx`, `SafetyLocalPulse.jsx`, `travelSafety.js`, `emergencyContacts.js`):** Authenticates Socket.IO handshakes via JWT, enforces `GroupTrip.exists` room membership, rate-limits alerts (`8/60s`) and GPS updates (`12/60s`, `>= 5m` delta, `2048 B` max), expires SOS windows (`60m`), redacts coordinates after retention (`+24h`), and bundles regional emergency contacts directly in frontend JS utilities.
 
-[Figure: Figure 30: SOS Alert Lifecycle State Diagram — diagrams/rendered/23_sos_alert_lifecycle_state.svg]
+![Figure 30: SOS Alert Lifecycle State Diagram](diagrams/rendered/23_sos_alert_lifecycle_state.svg)
 
 *Figure 30 models SOS transitions across `active`, `stopped`, `expired`, `resolved`, and `redacted`.*
 
-[Figure: Figure 31: Live GPS Sharing Sequence — diagrams/rendered/24_live_gps_sharing_sequence.svg]
+![Figure 31: Live GPS Sharing Sequence](diagrams/rendered/24_live_gps_sharing_sequence.svg)
 
 *Figure 31 traces authenticated room join, `group-trip:sos-location` validation, delta filtering, and room broadcast.*
 
-[Figure: Figure 32: SOS Consent, Expiry and Retention — diagrams/rendered/35_sos_consent_expiry_retention.svg]
+![Figure 32: SOS Consent, Expiry and Retention](diagrams/rendered/35_sos_consent_expiry_retention.svg)
 
 *Figure 32 summarizes explicit SOS consent, `60m` expiry, and `+24h` automatic coordinate redaction.*
 
@@ -253,7 +253,8 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 
 ## PART IV — COMPLETE ALGORITHMIC AND MATHEMATICAL REFERENCE
 
-[NOTE] > TravelAI's deterministic algorithms guarantee **internal estimate compliance** against canonical planning tables (`TIER_RATES`, `MIN_FLOOR_RATES`, `RATE_ASSUMPTIONS`), **not** global optimality over real-world market prices. Algorithms 1 and 3 include step-by-step pseudocode; the remaining algorithms are documented through exact mathematical formulations, constants, and implementation steps. Unless explicitly marked as executed test evidence, numerical walkthroughs below are labeled `[Illustrative Calculation]`.
+> [!NOTE]
+> TravelAI's deterministic algorithms guarantee **internal estimate compliance** against canonical planning tables (`TIER_RATES`, `MIN_FLOOR_RATES`, `RATE_ASSUMPTIONS`), **not** global optimality over real-world market prices. Algorithms 1 and 3 include step-by-step pseudocode; the remaining algorithms are documented through exact mathematical formulations, constants, and implementation steps. Unless explicitly marked as executed test evidence, numerical walkthroughs below are labeled `[Illustrative Calculation]`.
 
 ### 4.1 Financial & Budget Optimization Algorithms (Algorithms 1–11)
 
@@ -262,18 +263,10 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 - **Inputs / Outputs:** Inputs: `preferredTier`, `maxBudget` ($B_{\max}$), `travelerCount` ($N \ge 1$), `duration` ($D \ge 1$), `currency` (`INR|USD`). Outputs: `{ feasible, hasMaxBudget, minimumFeasibleCost, shortfall, roomsNeeded, nights, minComponents }`.
 - **Assumptions & Constants (`MIN_FLOOR_RATES`, `budgetService.js:467–480`):** 2 travelers per room; minimum 1 night even for 1-day trips. INR floor: `(stay=600, food=350, trans=250, misc=0.05)`; USD floor: `(stay=20, food=12, trans=8, misc=0.05)`.
 - **Mathematical Formulation:**
-  
-[Formula]: \text{nights} = \max(D - 1, 1), \quad \text{roomsNeeded} = \lceil N / 2 \rceil
-
-  
-[Formula]: C_{\min\text{Stay}} = \text{round}(r_s^{\text{floor}} \cdot \text{roomsNeeded} \cdot \text{nights}), \quad C_{\min\text{Food}} = \text{round}(r_f^{\text{floor}} \cdot N \cdot D), \quad C_{\min\text{Trans}} = \text{round}(r_t^{\text{floor}} \cdot D)
-
-  
-[Formula]: S_{\min} = C_{\min\text{Stay}} + C_{\min\text{Food}} + C_{\min\text{Trans}}, \quad C_{\min\text{Misc}} = \text{round}(S_{\min} \cdot 0.05), \quad C_{\min} = S_{\min} + C_{\min\text{Misc}}
-
-  
-[Formula]: \text{feasible} \iff \text{round}(B_{\max}) \ge C_{\min}, \quad \text{shortfall} = \max(0, C_{\min} - \text{round}(B_{\max}))
-
+  $$\text{nights} = \max(D - 1, 1), \quad \text{roomsNeeded} = \lceil N / 2 \rceil$$
+  $$C_{\min\text{Stay}} = \text{round}(r_s^{\text{floor}} \cdot \text{roomsNeeded} \cdot \text{nights}), \quad C_{\min\text{Food}} = \text{round}(r_f^{\text{floor}} \cdot N \cdot D), \quad C_{\min\text{Trans}} = \text{round}(r_t^{\text{floor}} \cdot D)$$
+  $$S_{\min} = C_{\min\text{Stay}} + C_{\min\text{Food}} + C_{\min\text{Trans}}, \quad C_{\min\text{Misc}} = \text{round}(S_{\min} \cdot 0.05), \quad C_{\min} = S_{\min} + C_{\min\text{Misc}}$$
+  $$\text{feasible} \iff \text{round}(B_{\max}) \ge C_{\min}, \quad \text{shortfall} = \max(0, C_{\min} - \text{round}(B_{\max}))$$
 - **Pseudocode:**
   ```text
   function analyzeBudgetFeasibility(preferredTier, maxBudget, N, D, currency):
@@ -318,23 +311,15 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 #### Algorithm 4: Candidate Scoring and Tie-Breaking
 - **Problem Definition:** Rank feasible mixed-tier candidates $(s, f, t)$ to balance tier fidelity, transport parity, and sightseeing allowance.
 - **Mathematical Formulation (`budgetService.js:677–705`):**
-  
-[Formula]: \text{stepPenalty} = 18(s - s_0) + 16(f - s_0) + 14(t - s_0), \quad \text{transportImbalance} = 12 \cdot \max(0, t - \min(s, f) - 1)
-
-  
-[Formula]: A_{\text{meaningful}} = \min(c_{\text{day}} \cdot D,\; 0.10 \cdot B_{\max}), \quad c_{\text{day}} = \begin{cases} 40 & \text{USD} \\ 1000 & \text{INR} \end{cases}
-
-  
-[Formula]: \text{activityBonus} = \begin{cases} +25 & A_{\text{act}} \ge A_{\text{meaningful}} \\ +5 & 0 < A_{\text{act}} < A_{\text{meaningful}} \\ -20 & A_{\text{act}} = 0 \end{cases}, \quad \text{score} = 100 - \text{stepPenalty} - \text{transportImbalance} + \text{activityBonus}
-
+  $$\text{stepPenalty} = 18(s - s_0) + 16(f - s_0) + 14(t - s_0), \quad \text{transportImbalance} = 12 \cdot \max(0, t - \min(s, f) - 1)$$
+  $$A_{\text{meaningful}} = \min(c_{\text{day}} \cdot D,\; 0.10 \cdot B_{\max}), \quad c_{\text{day}} = \begin{cases} 40 & \text{USD} \\ 1000 & \text{INR} \end{cases}$$
+  $$\text{activityBonus} = \begin{cases} +25 & A_{\text{act}} \ge A_{\text{meaningful}} \\ +5 & 0 < A_{\text{act}} < A_{\text{meaningful}} \\ -20 & A_{\text{act}} = 0 \end{cases}, \quad \text{score} = 100 - \text{stepPenalty} - \text{transportImbalance} + \text{activityBonus}$$
 - **Tie-Breaker:** Higher `score` $\to$ higher `actAllow` $\to$ lower `sIdx` (better stay tier).
 
 #### Algorithm 5: Activity Allowance Calculation and Rounding
 - **Problem Definition:** Compute the maximum integer `actAllow` ($A_{\text{act}}$) such that `subtotal + actAllow + round((subtotal + actAllow) * miscRatio) <= maxBudget`.
 - **Formula (`budgetService.js:665–671`):**
-  
-[Formula]: A_{\text{act}} = \max\left(0,\; \left\lfloor \frac{B_{\max}}{1 + m} - S \right\rfloor\right), \quad \text{while } S + A_{\text{act}} + \text{round}((S + A_{\text{act}}) \cdot m) > B_{\max}: A_{\text{act}} \leftarrow A_{\text{act}} - 1
-
+  $$A_{\text{act}} = \max\left(0,\; \left\lfloor \frac{B_{\max}}{1 + m} - S \right\rfloor\right), \quad \text{while } S + A_{\text{act}} + \text{round}((S + A_{\text{act}}) \cdot m) > B_{\max}: A_{\text{act}} \leftarrow A_{\text{act}} - 1$$
 - **Note:** `actAllow` is a **maximum planning allowance** for activities, not a forced minimum expenditure.
 
 ##### Worked Example A — Adaptive Allocation Competing Candidates (`[Illustrative Calculation]`)
@@ -353,12 +338,8 @@ Verified against frozen `budgetService.allocateAdaptiveBudget`: `(moderate, budg
 #### Algorithm 6: Selective Enhanced Allocation
 - **Problem Definition:** Generate a meaningful upgraded alternative using a **soft planning target** of $+25\%\text{–}50\%$ over `primaryTotal` ($C_p$) rather than jumping straight to full luxury (`+150%–215%`).
 - **Formulation (`budgetService.js:765–873`):** Enumerates `(s, f, t)` from primary `(pStay, pFood, pTrans)` up to `luxury` in `['floor', 'budget', 'moderate', 'luxury']` with $m = \max(m_s, m_f, m_t)$ and soft target $T_{\text{ideal}} = 1.375 \cdot C_p$:
-  
-[Formula]: \text{score} = 100 - \frac{|E_{\text{base}} - T_{\text{ideal}}|}{T_{\text{ideal}}} \times 100 + 30 \cdot \mathbf{1}_{[1.25 C_p,\, 1.50 C_p]}(E_{\text{base}})
-
-  
-[Formula]: \text{enhancedActivityAllowance} = \max\big(c_{\text{act}} \cdot D,\; T_{\text{ideal}} > E_{\text{base}} ? \text{round}(T_{\text{ideal}}) - E_{\text{base}} : \text{round}(0.12 \cdot E_{\text{base}})\big)
-
+  $$\text{score} = 100 - \frac{|E_{\text{base}} - T_{\text{ideal}}|}{T_{\text{ideal}}} \times 100 + 30 \cdot \mathbf{1}_{[1.25 C_p,\, 1.50 C_p]}(E_{\text{base}})$$
+  $$\text{enhancedActivityAllowance} = \max\big(c_{\text{act}} \cdot D,\; T_{\text{ideal}} > E_{\text{base}} ? \text{round}(T_{\text{ideal}}) - E_{\text{base}} : \text{round}(0.12 \cdot E_{\text{base}})\big)$$
 
 ##### Worked Example B — Selective Enhanced Upgrade Candidates & Target vs Final Total (`[Illustrative Calculation]`)
 Starting from **Manali Primary (`C_p = ₹49,056`, `stay=moderate, food=budget, trans=moderate`)**, `T_ideal = round(1.375 × 49,056) = ₹67,452` (`+25%..+50%` band `[₹61,320, ₹73,584]`):
@@ -381,14 +362,14 @@ Starting from **Manali Primary (`C_p = ₹49,056`, `stay=moderate, food=budget, 
 ### 4.2 Geographic, Transport, Accommodation, Discovery, AI & Weather Algorithms (Algorithms 12–21)
 
 - **Algorithm 12 — Haversine Distance (`intercityTransportService.js:112–121`, `sosLocationService.js:10–17`):** $d = 2R\arcsin\sqrt{\sin^2(\Delta\phi/2)+\cos\phi_1\cos\phi_2\sin^2(\Delta\lambda/2)}$, $R=6371\text{ km}$; `surfaceKm = round(airKm * 1.22)` (or `CURATED_ROUTE_DISTANCES_KM`). Complexity: $O(1)$.
-- **Algorithm 13 — Dynamic Geographic Resolution (`locationResolutionService.js:120–298`):** Curated `INTERCITY_LOCATIONS` lookup $\to$ `geocodeCache` $\to$ OpenWeatherMap Geocoding (`8000 ms` timeout, `limit=5`, `ambiguous_location` guard). Rejects generic `(20.5937, 78.9629)` fallback coordinates.
+- **Algorithm 13 — Dynamic Geographic Resolution (`locationResolutionService.js:120–298`, `geoUtils.js`):** Supports canonical aliases (`Arunachalam`/`Thiruvannamalai`/`Arunachaleswarar Temple` $\to$ `Tiruvannamalai`, `Kashi`/`Banaras` $\to$ `Varanasi`, `Ooty` $\to$ `Udhagamandalam`, `Pondicherry` $\to$ `Puducherry`), curated `INTERCITY_LOCATIONS` lookup $\to$ `geocodeCache` $\to$ OpenWeatherMap Geocoding (`8000 ms` timeout, `limit=5`, `ambiguous_location` guard). Unknown destinations return `resolved: false, lat: null, lng: null` without fabricating India-center coordinates.
 - **Algorithm 14 — Mode-Specific Transport Estimation (`intercityTransportService.js:18–50, 201–339`):** `inrPerUsd = 84`, `tripMultiplier = round_trip ? 2 : 1`. Flight: `(1800+4.2*airKm)` short / `(4500+5.2*airKm)` long (`[0.80, 1.38]`); Train: `(180+1.15*surfaceKm)` (`[0.70, 1.55]`); Bus: `(150+1.45*surfaceKm)` (`[0.75, 1.40]`); Car: `ceil(N/4)` vehicles $\times ((surfaceKm/15)\cdot 102 + 1.65\cdot surfaceKm)$ (`[0.90, 1.20]`).
 - **Algorithm 15 — Accommodation Allocation (`accommodationService.js`):** Derives `roomsNeeded = ceil(N/2)`, `nights = max(D-1, 1)` from `budgetService.js`; maps to `CURATED_AREAS` or `buildGenericStrategies()` + date-aware external links.
 - **Algorithm 16 — Destination Recommendation (`destinationRecommendationService.js:39–259`):** `Score = round(0.40*Budget + 0.30*Interest + 0.15*Seasonal + 0.15*Duration)`. Tie-break: `feasible` $\to$ `score` $\to$ `estimatedMin` $\to$ alphabetical. Complexity: $O(M)$ evaluation + $O(M \log M)$ final sort = $O(M \log M)$ for $M=11$ curated hubs.
 - **Algorithm 17 — NLP Prompt Parsing (`promptParser.js:1–474`):** Deterministic regex extraction for source, destination, duration, dates (`inferUpcomingYear`), headcount, relationship, budget, currency, and conflict flags.
-- **Algorithm 18 — AI Retry & Procedural Fallback (`aiService.js:68–160+`):** `openai/gpt-oss-120b` $\to$ `openai/gpt-oss-20b` retry on truncation/`json_validate_failed` $\to$ `synthesizeItinerary()` substituting genuinely free attractions when budget-constrained.
+- **Algorithm 18 — AI Retry, Stage Isolation & Procedural Fallback (`aiService.js`):** `openai/gpt-oss-120b` $\to$ `openai/gpt-oss-20b` retry on truncation/`json_validate_failed`; Strict and Enhanced stages run in independent `try/catch` blocks with per-plan `generationSource` provenance; procedural fallback uses canonical `geoCenter.normalized` and labelled generic placeholders for uncurated destinations.
 - **Algorithm 19 — Itinerary Finalization (`itineraryFinalizer.js:1–235`):** Normalizes slots (`Morning`, `Afternoon`, `Evening`), strips duplicate prefixes, resolves slot contradictions (unless `userEdited: true`), syncs day titles.
-- **Algorithm 20 — Day-Wise Weather Aggregation (`weatherService.js:110–361`):** Groups 3-hour intervals by local date (`unixSec + tzOffsetSec`), ranks conditions (`Thunderstorm > Snow > Rain > ... > Clear`), and fills beyond Day 5 with `MONTHLY_CLIMATE` / `SEASONAL_CLIMATE`.
+- **Algorithm 20 — Day-Wise Weather Aggregation (`weatherService.js`):** Queries OpenWeatherMap using canonical `weatherQuery`, groups 3-hour intervals by local date (`unixSec + tzOffsetSec`), ranks conditions (`Thunderstorm > Snow > Rain > ... > Clear`), preserves partial forecast days alongside `unavailable` days, and fills supported cities with `MONTHLY_CLIMATE` / `SEASONAL_CLIMATE`.
 - **Algorithm 21 — Multi-Day Packing (`packingService.js:19–428`):** Evaluates all trip days against `PACKING_THRESHOLDS` (`cold<=15°C`, `veryCold<=5°C`, `hot>=30°C`, `rainPop>=40%`, `wind>=30 km/h`) and preserves check-state/custom items via `mergePackingChecklist()`.
 
 ### 4.3 Group, Subgroup, Adaptive & SOS Algorithms (Algorithms 22–34)
@@ -453,13 +434,13 @@ Sum of member totals: $10044 + 10044 + 10368 + 10368 + 10368 + 11232 = \mathbf{�
 
 ## PART V — DATABASE ARCHITECTURE (`5` MONGOOSE MODELS)
 
-TravelAI persists all domain state in MongoDB Atlas across five Mongoose models. Complete field-by-field machine-readable definitions are also maintained in Database_Schema_Inventory.json (api/Database_Schema_Inventory.json).
+TravelAI persists all domain state in MongoDB Atlas across five Mongoose models. Complete field-by-field machine-readable definitions are also maintained in [Database_Schema_Inventory.json](api/Database_Schema_Inventory.json).
 
-[Figure: Figure 33: Database ER Diagram — diagrams/rendered/08_database_er_diagram.svg]
+![Figure 33: Database ER Diagram](diagrams/rendered/08_database_er_diagram.svg)
 
 *Figure 33 shows entity relationships: a `User` owns `Trip` documents, creates or joins `GroupTrip` documents, receives `Notification` documents, and registers `PushSubscription` endpoints; finalizing a `GroupTrip` creates a linked `Trip` referenced by `finalizedTripId`.*
 
-[Figure: Figure 34: Domain Model Class Diagram — diagrams/rendered/09_domain_model_class.svg]
+![Figure 34: Domain Model Class Diagram](diagrams/rendered/09_domain_model_class.svg)
 
 *Figure 34 details key attributes, embedded arrays, and optimistic versioning fields across `Trip`, `GroupTrip`, and `Notification`.*
 
@@ -508,7 +489,7 @@ TravelAI persists all domain state in MongoDB Atlas across five Mongoose models.
 
 ## PART VI — REST API (`54` ENDPOINTS) AND SOCKET.IO PROTOCOL
 
-All `54` mounted REST endpoints and `9` directional Socket.IO entries are cataloged in API_Inventory.json (api/API_Inventory.json). Below are the complete endpoint groups plus sanitized request–response examples for the 13 major workflows.
+All `54` mounted REST endpoints and `9` directional Socket.IO entries are cataloged in [API_Inventory.json](api/API_Inventory.json). Below are the complete endpoint groups plus sanitized request–response examples for the 13 major workflows.
 
 ### 6.1 Endpoint Inventory Summary (`54` Mounted Endpoints)
 - **Root & Public Weather (`backend/server.js`):** `GET /` (Public), `GET /api/weather` (Public).
@@ -558,19 +539,19 @@ The 21 integrated workflows span the full platform lifecycle: (1) Registration/L
 
 TravelAI implements an **Alpine Slate & Emerald** light design system (`#EEF2F6` topographic canvas, `#FFFFFF` cards with `1px solid #E2E8F0`, `#0F766E` deep teal primary CTA, `#0F172A` headings, and `tabular-nums` currency alignment) across `8` pages (`Dashboard`, `TripPlanner`, `ExploreDestinations`, `TravelSearch`, `MyTrips`, `GroupTrip`, `Login`, `Register`) and `15` reusable components (`AccommodationRecommendations`, `AdaptiveTripAssistant`, `BudgetSummaryPanel`, `EditActivityModal`, `GroupSubgroupPanel`, `ItineraryMap`, `LanguageSelector`, `NotificationBell`, `PackingChecklist`, `PrintableItinerary`, `ProfileMenu`, `RefinementChat`, `SafetyLocalPulse`, `TransportOptionsPanel`, `WeatherWidget`).
 
-[Figure: Figure 35: SOS Live Map Member View — assets/screenshots/01_sos_live_map_member.png]
+![Figure 35: SOS Live Map Member View](assets/screenshots/01_sos_live_map_member.png)
 
 *Figure 35 displays the Group Trip safety workspace: deterministic regional emergency contacts (`Police`, `Ambulance`, `Fire`, `Tourist Helpline`), group check-in controls, and the live Leaflet + OpenStreetMap SOS beacon map.*
 
-[Figure: Figure 36: Group Subgroups and Reconciliation — assets/screenshots/02_member_subgroups_reconciliation.png]
+![Figure 36: Group Subgroups and Reconciliation](assets/screenshots/02_member_subgroups_reconciliation.png)
 
 *Figure 36 illustrates Day 2 afternoon subgroup splits (`Subgroup A` / `Subgroup B`), the shared regrouping checkpoint, member acceptance badges, and minor-unit reconciled member totals.*
 
-[Figure: Figure 37: Responsive 390px Mobile Group View — assets/screenshots/03_responsive_390px_group.png]
+![Figure 37: Responsive 390px Mobile Group View](assets/screenshots/03_responsive_390px_group.png)
 
 *Figure 37 confirms responsive `390px` mobile layout across the notification drawer, adaptive disruption controls, and group action forms without horizontal overflow.*
 
-[Figure: Figure 38: Destination Explorer — Varanasi and Udaipur — assets/screenshots/04_explorer_varanasi_udaipur.png]
+![Figure 38: Destination Explorer — Varanasi and Udaipur](assets/screenshots/04_explorer_varanasi_udaipur.png)
 
 *Figure 38 presents the Destination Explorer with verified Ganga ghats (Varanasi) and City Palace/Lake Pichola (Udaipur) imagery, `Match XX/100` badges, and interest tags.*
 
@@ -578,11 +559,11 @@ TravelAI implements an **Alpine Slate & Emerald** light design system (`#EEF2F6`
 
 ## PART IX — TESTING AND VALIDATION
 
-TravelAI's verification evidence is strictly classified by execution status in Test_Evidence_Inventory.md (testing/Test_Evidence_Inventory.md):
+TravelAI's verification evidence is strictly classified by execution status in [Test_Evidence_Inventory.md](testing/Test_Evidence_Inventory.md):
 
 | Verification Category | Command / Evidence Source | Reported Outcome | Classification & Scope |
 | :--- | :--- | :--- | :--- |
-| **Backend Unit & Regression** | `npm test` (`backend/test/*.test.js`) | **33 / 33 PASS** | Executed automated tests (`regressionCore`, `subgroup`, `groupAdaptive`, `notifications`, `sosLocation`, `weatherMonitor`) |
+| **Backend Unit & Regression** | `npm test` (`backend/test/*.test.js`) | **38 / 38 PASS** | Executed automated tests (`regressionCore`, `subgroup`, `groupAdaptive`, `notifications`, `sosLocation`, `weatherMonitor`, `stage10_1_regression`) |
 | **Live MongoDB Integration** | `npm run test:live` (`stage812_integration_harness.js`) | **4 / 4 PASS** | Executed live integration (`INT_SUBGROUP`, `INT_GROUP_ADAPTIVE`, `INT_NOTIFICATIONS`, `INT_MONITOR`) |
 | **Frontend Production Build** | `npm run build` (Vite `8.4.4`) | **PASS (`1,864` modules)** | Executed build verification |
 | **Playwright Chrome E2E** | Isolated Chromium contexts | **Scenarios A, B, C, E, F PASS** | Executed browser E2E (`Scenario D` automatic weather monitor UI `NOT_EXECUTED`; closed-tab Web Push `BLOCKED`) |
@@ -593,7 +574,7 @@ TravelAI's verification evidence is strictly classified by execution status in T
 
 ## PART X — SECURITY, PRIVACY AND RELIABILITY
 
-[Figure: Figure 39: Security Trust Boundary — diagrams/rendered/28_security_trust_boundary.svg]
+![Figure 39: Security Trust Boundary](diagrams/rendered/28_security_trust_boundary.svg)
 
 *Figure 39 maps trust boundaries across the untrusted browser client, JWT/Socket.IO authentication gates, server-side financial and SOS validators, and MongoDB Atlas.*
 
@@ -624,7 +605,7 @@ TravelAI's verification evidence is strictly classified by execution status in T
 - **Node.js Requirement:** `^20.19.0 || >=22.12.0` (required by installed Vite `8.4.4`).
 - **Required Backend Env (`backend/.env`):** `PORT` (`5000`), `MONGODB_URI`, `JWT_SECRET`, `GROQ_API_KEY`.
 - **Optional Backend Env:** `AI_MODEL` (`openai/gpt-oss-120b`), `GEMINI_API_KEY` (legacy/unused at runtime), `CORS_ORIGIN`, `WEATHER_API_KEY`, `SERPAPI_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `MONITOR_UPCOMING_INTERVAL_MS`, `MONITOR_ACTIVE_INTERVAL_MS`, `MONITOR_ADVERSE_INTERVAL_MS`, `MONITOR_CACHE_TTL_MS`, `MONITOR_ALERT_COOLDOWN_MS`, `SOS_EXPIRY_MINUTES`, `SOS_COORDINATE_RETENTION_HOURS`.
-- **Frontend Env (`frontend/.env`):** `VITE_API_URL`, `VITE_API_BASE_URL`.
+- **Frontend Env (`frontend/.env`):** `VITE_API_BASE_URL` (defaults to `http://localhost:5000/api`).
 
 ```bash
 # Backend setup & verification
@@ -658,6 +639,6 @@ node docs/scripts/verify_math_examples.mjs
 ## APPENDICES
 
 - **Appendix A — Frozen Git Baseline:** Branch `feature/integrated-travel-planning`, commit `2f791209f0381b39a6c62f8045146bcea6f5aafa`, tag `v2.1-stage8.12-freeze`. Total tracked files: `107` (`98` app/root + `9` historical `docs/`). Tracked `.env` files: `0` (`backend/.env` gitignored at `.gitignore:6`).
-- **Appendix B — Companion Inventories:** `docs/Source_File_Coverage_Matrix.json`, `docs/Source_Reference_Verification.json`, `docs/architecture/Module_Inventory.json`, `docs/api/API_Inventory.json`, `docs/api/Database_Schema_Inventory.json`, `docs/Algorithm_Formula_Verification.md`, `docs/testing/Test_Evidence_Inventory.md`, `docs/security/Security_and_Limitations_Audit.md`, `docs/Documentation_Defect_Register.md`, `docs/Documentation_Coverage_Report.md`.
+- **Appendix B — Retained Inventories & Reports:** `docs/architecture/Module_Inventory.json`, `docs/api/API_Inventory.json`, `docs/api/Database_Schema_Inventory.json`, `docs/algorithms/Algorithm_Extraction.md`, `docs/testing/Test_Evidence_Inventory.md`, `docs/security/Security_and_Limitations_Audit.md` (superseded intermediate audits and historical stage reports are preserved in `D:\TravelAI_Archive`).
 - **Appendix C — Diagram Suite (`35` SVGs):** `docs/diagrams/src/01_*.mmd` .. `35_*.mmd` and `docs/diagrams/rendered/01_*.svg` .. `35_*.svg`.
 - **Appendix D — Technical Glossary:** *Authoritative Budget Engine* (`budgetService.js`), *Complete Journey Budgeting* (reserving intercity transport before destination tiers), *Deterministic Greedy Subgroup Partitioning with Complete-Linkage Compatibility Constraints* (all-pairs compatibility inside subgroups without transitive chaining), *Minor-Unit Reconciliation* (integer `x100` exact splitting), *Optimistic Concurrency* (`itineraryVersion` + Mongoose `optimisticConcurrency`).

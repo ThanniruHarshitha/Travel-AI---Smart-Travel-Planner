@@ -13,7 +13,11 @@ const KNOWN_COORDINATES = {
   jaipur: { lat: 26.9124, lng: 75.7873, country: 'India', currency: 'INR' },
   ladakh: { lat: 34.1526, lng: 77.5771, country: 'India', currency: 'INR' },
   leh: { lat: 34.1526, lng: 77.5771, country: 'India', currency: 'INR' },
-  varanasi: { lat: 25.3176, lng: 82.9739, country: 'India', currency: 'INR' },
+  varanasi: { lat: 25.3176, lng: 82.9739, country: 'India', currency: 'INR', label: 'Varanasi', weatherQuery: 'Varanasi,IN' },
+  tiruvannamalai: { lat: 12.2253, lng: 79.0747, country: 'India', currency: 'INR', label: 'Tiruvannamalai', weatherQuery: 'Tiruvannamalai,IN' },
+  udhagamandalam: { lat: 11.4102, lng: 76.6950, country: 'India', currency: 'INR', label: 'Udhagamandalam', weatherQuery: 'Udhagamandalam,IN' },
+  puducherry: { lat: 11.9416, lng: 79.8083, country: 'India', currency: 'INR', label: 'Puducherry', weatherQuery: 'Puducherry,IN' },
+  ongole: { lat: 15.5057, lng: 80.0499, country: 'India', currency: 'INR', label: 'Ongole', weatherQuery: 'Ongole,IN' },
   udaipur: { lat: 24.5854, lng: 73.7125, country: 'India', currency: 'INR' },
   delhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', label: 'Delhi' },
   newdelhi: { lat: 28.6139, lng: 77.2090, country: 'India', currency: 'INR', label: 'New Delhi' },
@@ -27,9 +31,9 @@ const KNOWN_COORDINATES = {
   agra: { lat: 27.1767, lng: 78.0081, country: 'India', currency: 'INR' },
   rishikesh: { lat: 30.0869, lng: 78.2676, country: 'India', currency: 'INR' },
   gokarna: { lat: 14.5479, lng: 74.3188, country: 'India', currency: 'INR' },
-  pondicherry: { lat: 11.9416, lng: 79.8083, country: 'India', currency: 'INR' },
+  pondicherry: { lat: 11.9416, lng: 79.8083, country: 'India', currency: 'INR', label: 'Puducherry', weatherQuery: 'Puducherry,IN' },
   coorg: { lat: 12.3375, lng: 75.8069, country: 'India', currency: 'INR' },
-  ooty: { lat: 11.4102, lng: 76.6950, country: 'India', currency: 'INR' },
+  ooty: { lat: 11.4102, lng: 76.6950, country: 'India', currency: 'INR', label: 'Udhagamandalam', weatherQuery: 'Udhagamandalam,IN' },
   darjeeling: { lat: 27.0410, lng: 88.2663, country: 'India', currency: 'INR' },
   shimla: { lat: 31.1048, lng: 77.1734, country: 'India', currency: 'INR' },
   tokyo: { lat: 35.6762, lng: 139.6503, country: 'Japan', currency: 'USD' },
@@ -43,50 +47,90 @@ const KNOWN_COORDINATES = {
   newyork: { lat: 40.7128, lng: -74.0060, country: 'USA', currency: 'USD', label: 'New York' }
 };
 
+const DESTINATION_ALIASES = {
+  arunachalam: 'tiruvannamalai',
+  thiruvannamalai: 'tiruvannamalai',
+  arunachaleswarartemple: 'tiruvannamalai',
+  annamalaiyar: 'tiruvannamalai',
+  kashi: 'varanasi',
+  banaras: 'varanasi',
+  benares: 'varanasi',
+  ooty: 'udhagamandalam',
+  ootacamund: 'udhagamandalam',
+  pondicherry: 'puducherry'
+};
+
 /**
  * Normalizes fuzzy user destination queries (e.g. "somewhere in kerala", "near hyderabad")
  */
 function normalizeDestination(rawInput) {
-  if (!rawInput) return { normalized: 'Goa', lat: 15.2993, lng: 74.1240, country: 'India' };
+  if (!rawInput || typeof rawInput !== 'string' || !rawInput.trim()) {
+    return { normalized: '', lat: null, lng: null, country: null, currency: 'INR', resolved: false };
+  }
 
   const cleaned = rawInput
     .toLowerCase()
     .replace(/\b(near|around|somewhere in|trip to|visit|explore|vacation in)\b/gi, '')
     .trim();
   const compact = cleaned.replace(/[^a-z0-9]/g, '');
+  const canonicalKey = DESTINATION_ALIASES[compact] || compact;
 
-  // Exact compact match first (handles "New York" -> "newyork", "New Delhi" -> "newdelhi")
-  if (compact && KNOWN_COORDINATES[compact]) {
-    const val = KNOWN_COORDINATES[compact];
+  // Exact compact or canonical alias match first
+  if (canonicalKey && KNOWN_COORDINATES[canonicalKey]) {
+    const val = KNOWN_COORDINATES[canonicalKey];
     return {
-      normalized: val.label || (compact.charAt(0).toUpperCase() + compact.slice(1)),
+      normalized: val.label || (canonicalKey.charAt(0).toUpperCase() + canonicalKey.slice(1)),
+      displayInput: rawInput.trim(),
       lat: val.lat,
       lng: val.lng,
       country: val.country,
-      currency: val.currency
+      currency: val.currency,
+      weatherQuery: val.weatherQuery || val.label || canonicalKey,
+      resolved: true
     };
   }
 
-  // Substring match in known coordinates
-  for (const [key, val] of Object.entries(KNOWN_COORDINATES)) {
-    if (cleaned.includes(key) || compact.includes(key) || key.includes(compact)) {
+  // Substring match in known coordinates or aliases (only for tokens >= 4 chars)
+  for (const [alias, target] of Object.entries(DESTINATION_ALIASES)) {
+    if (compact.includes(alias) && KNOWN_COORDINATES[target]) {
+      const val = KNOWN_COORDINATES[target];
       return {
-        normalized: val.label || (key.charAt(0).toUpperCase() + key.slice(1)),
+        normalized: val.label || (target.charAt(0).toUpperCase() + target.slice(1)),
+        displayInput: rawInput.trim(),
         lat: val.lat,
         lng: val.lng,
         country: val.country,
-        currency: val.currency
+        currency: val.currency,
+        weatherQuery: val.weatherQuery || val.label || target,
+        resolved: true
+      };
+    }
+  }
+  for (const [key, val] of Object.entries(KNOWN_COORDINATES)) {
+    if (key.length >= 4 && (cleaned.includes(key) || compact.includes(key))) {
+      return {
+        normalized: val.label || (key.charAt(0).toUpperCase() + key.slice(1)),
+        displayInput: rawInput.trim(),
+        lat: val.lat,
+        lng: val.lng,
+        country: val.country,
+        currency: val.currency,
+        weatherQuery: val.weatherQuery || val.label || key,
+        resolved: true
       };
     }
   }
 
-  // Fallback default coordinates (India center or generic)
+  // Do NOT fabricate unrelated India-center (20.5937, 78.9629) coordinates for unknown destinations
   return {
     normalized: rawInput.trim(),
-    lat: 20.5937,
-    lng: 78.9629,
-    country: 'India',
-    currency: 'INR'
+    displayInput: rawInput.trim(),
+    lat: null,
+    lng: null,
+    country: null,
+    currency: 'INR',
+    weatherQuery: rawInput.trim(),
+    resolved: false
   };
 }
 
@@ -95,6 +139,9 @@ function normalizeDestination(rawInput) {
  * so they appear neatly separated on the interactive map around the destination center.
  */
 function getActivityCoordinates(destCenter, dayIndex = 1, slot = 'Morning') {
+  if (!destCenter || !Number.isFinite(destCenter.lat) || !Number.isFinite(destCenter.lng)) {
+    return null;
+  }
   const slotAngle = slot === 'Morning' ? 0.3 : slot === 'Afternoon' ? 2.1 : 4.2;
   const radius = 0.015 * (dayIndex * 0.4 + 0.6); // ~1.5 to 3 km spread
   const dLat = radius * Math.cos(slotAngle + dayIndex);
@@ -108,6 +155,7 @@ function getActivityCoordinates(destCenter, dayIndex = 1, slot = 'Morning') {
 
 module.exports = {
   KNOWN_COORDINATES,
+  DESTINATION_ALIASES,
   normalizeDestination,
   getActivityCoordinates
 };

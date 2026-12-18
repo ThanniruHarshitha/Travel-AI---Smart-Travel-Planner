@@ -1,6 +1,7 @@
 const Groq = require('groq-sdk');
 const { validateAndOptimizeBudget, allocateAdaptiveBudget, allocateSelectiveEnhancedBudget, resolveJourneyBudgetContext, resolveJourneyBudgetContextAsync, formatCost } = require('./budgetService');
 const { normalizeDestination, getActivityCoordinates } = require('../utils/geoUtils');
+const { resolveLocationAsync } = require('./locationResolutionService');
 const { getDestinationWeather } = require('./weatherService');
 const { generatePackingChecklist } = require('./packingService');
 const { buildAccommodationRecommendations } = require('./accommodationService');
@@ -182,6 +183,21 @@ async function callGroqChat({ messages, temperature = 0.35, maxTokens = 3200, pr
 
 // Destination knowledge database for intelligent offline synthesis
 const destinationKnowledge = {
+  tiruvannamalai: {
+    country: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    themes: [
+      'Arunachaleswarar Temple & Sacred Town Walk',
+      'Sri Ramana Ashram & Arunachala Hill Contemplation',
+      'Girivalam Outer Path & Local Heritage'
+    ],
+    attractions: [
+      { name: 'Arunachaleswarar Temple', location: 'Tiruvannamalai', slot: 'Morning', cost: { budget: 'Free', moderate: 'Free', luxury: 'Free' }, tip: 'Respect temple dress norms and verify darshan timings locally.' },
+      { name: 'Sri Ramana Ashram', location: 'Tiruvannamalai', slot: 'Afternoon', cost: { budget: 'Free', moderate: 'Free', luxury: 'Free' }, tip: 'Maintain quiet decorum inside ashram meditation halls.' },
+      { name: 'Arunachala Hill', location: 'Tiruvannamalai', slot: 'Evening', cost: { budget: 'Free', moderate: 'Free', luxury: 'Free' }, tip: 'Carry water and comfortable walking footwear for hill/girivalam paths.' }
+    ]
+  },
   goa: {
     country: 'India',
     currency: 'INR',
@@ -649,10 +665,11 @@ function synthesizeItinerary(params) {
     includeIntercityInBudget = false,
     weatherSnapshot = null
   } = params;
-  const normDest = destination.trim().toLowerCase();
+  const geoCenter = normalizeDestination(destination);
+  const canonicalDest = geoCenter.normalized || String(destination || '').trim();
+  const normDest = canonicalDest.toLowerCase();
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
   const parsedMaxBudget = parseOptionalMaxBudget(maxBudget);
-  const geoCenter = normalizeDestination(destination);
   const { strictTier, enhancedTier } = resolvePlanTiers(budget);
 
   let destKey = Object.keys(destinationKnowledge).find(k => normDest.includes(k));
@@ -675,33 +692,33 @@ function synthesizeItinerary(params) {
   const genericActivities = [
     {
       time: 'Morning',
-      title: (city) => `Iconic Discovery at ${city}'s Central Landmark`,
-      desc: (city) => `Begin your adventure exploring signature architectural and cultural monuments that define ${city}. Beat midday heat and take in early morning prayers or quiet walks.`,
-      loc: (city) => `Central Heritage Quarter, ${city}`,
+      title: (city) => `${city} Morning Local Exploration (Suggested Placeholder)`,
+      desc: (city) => `General morning exploration in ${city}. Verify specific local landmarks, opening hours, and entry requirements independently.`,
+      loc: (city) => `${city} (General Area — Verify Locally)`,
       costForTier: (t, isEnh) => isUSD
         ? (t === 'budget' ? 'Free' : t === 'luxury' ? (isEnh ? '$45' : '$30') : '$12')
         : (t === 'budget' ? 'Free' : t === 'luxury' ? (isEnh ? '₹1,500' : '₹900') : '₹300'),
-      tips: 'Dress modestly when visiting heritage or religious monuments; keep shoulders covered.'
+      tips: 'Verify local attraction availability and timings before departing.'
     },
     {
       time: 'Afternoon',
-      title: (city) => `Regional Culinary Trail & Artisan Market`,
-      desc: (city) => `Sample authentic regional delicacies and connect with local artisan vendors. Try popular local thalis and street food spots.`,
-      loc: (city) => `Main Bazaar Promenade`,
+      title: (city) => `${city} Afternoon Cultural & Culinary Walk (Suggested Placeholder)`,
+      desc: (city) => `General afternoon walk and regional dining exploration in ${city}. Specific venues and prices should be verified locally.`,
+      loc: (city) => `${city} (General Area — Verify Locally)`,
       costForTier: (t, isEnh) => isUSD
         ? (t === 'budget' ? '$15' : t === 'luxury' ? (isEnh ? '$85' : '$65') : '$25')
         : (t === 'budget' ? '₹350' : t === 'luxury' ? (isEnh ? '₹2,200' : '₹1,500') : '₹600'),
-      tips: 'UPI payments and cash are widely accepted. Bargain respectfully at bazaar stalls.'
+      tips: 'Check local transport options and meal venues in advance.'
     },
     {
       time: 'Evening',
-      title: (city) => `Golden Hour Vista & Relaxing Twilight Dinner`,
-      desc: (city) => `Unwind as dusk falls over scenic waterfronts or illuminated monuments. Enjoy a curated regional dinner with friends or family.`,
-      loc: (city) => `Scenic Waterfront / Promenade`,
+      title: (city) => `${city} Evening Leisure & Dining (Suggested Placeholder)`,
+      desc: (city) => `General evening leisure and local dining in ${city}. Attraction availability and evening schedules are unverified estimates.`,
+      loc: (city) => `${city} (General Area — Verify Locally)`,
       costForTier: (t, isEnh) => isUSD
         ? (t === 'budget' ? '$20' : t === 'luxury' ? (isEnh ? '$140' : '$110') : '$40')
         : (t === 'budget' ? '₹500' : t === 'luxury' ? (isEnh ? '₹4,000' : '₹3,200') : '₹1,100'),
-      tips: 'Book dinner tables slightly in advance, especially during festive weekends.'
+      tips: 'Confirm local restaurant hours and return transport before dusk.'
     }
   ];
 
@@ -711,7 +728,7 @@ function synthesizeItinerary(params) {
 
   // 1. Strict Plan
   const strictPlan = synthesizePlanForTier({
-    destination,
+    destination: canonicalDest,
     duration,
     tier: strictTier,
     travelers,
@@ -736,7 +753,7 @@ function synthesizeItinerary(params) {
     currency: currCode
   });
   const enhancedPlan = synthesizePlanForTier({
-    destination,
+    destination: canonicalDest,
     duration,
     tier: enhancedTier,
     travelers,
@@ -769,6 +786,7 @@ function synthesizeItinerary(params) {
   const cleanIncludeIntercity = Boolean(includeIntercityInBudget);
 
   strictPlan.source = cleanSource;
+  strictPlan.generationSource = 'procedural-fallback';
   strictPlan.transportPreference = cleanTransport;
   strictPlan.journeyType = cleanJourneyType;
   strictPlan.includeIntercityInBudget = cleanIncludeIntercity;
@@ -801,6 +819,7 @@ function synthesizeItinerary(params) {
   });
 
   enhancedPlan.source = cleanSource;
+  enhancedPlan.generationSource = 'procedural-fallback';
   enhancedPlan.transportPreference = cleanTransport;
   enhancedPlan.journeyType = cleanJourneyType;
   enhancedPlan.includeIntercityInBudget = cleanIncludeIntercity;
@@ -921,7 +940,26 @@ async function generateTripPlan(params) {
 
   const daysCount = Math.min(Math.max(parseInt(duration, 10) || 3, 1), 14);
   const count = Math.max(parseInt(travelerCount, 10) || 1, 1);
-  const geo = normalizeDestination(destination);
+  let geo = normalizeDestination(destination);
+  if (!geo.resolved && destination && String(destination).trim()) {
+    try {
+      const dynLoc = await resolveLocationAsync(destination, params.geocodeOptions || {});
+      if (dynLoc && dynLoc.status === 'resolved') {
+        geo = {
+          normalized: dynLoc.normalized,
+          displayInput: String(destination).trim(),
+          lat: dynLoc.lat,
+          lng: dynLoc.lng,
+          country: dynLoc.country || 'India',
+          currency: dynLoc.country === 'India' ? 'INR' : 'USD',
+          weatherQuery: dynLoc.state ? `${dynLoc.normalized},${dynLoc.state},${dynLoc.country || ''}` : dynLoc.normalized,
+          resolved: true
+        };
+      }
+    } catch {
+      // Leave geo.resolved = false (null coordinates) rather than fabricating India-center coordinates
+    }
+  }
   const isUSD = currency === 'USD';
   const currCode = isUSD ? 'USD' : 'INR';
   const currSym = isUSD ? '$' : '₹';
@@ -1150,37 +1188,86 @@ Strict Requirements:
   ]
 }`;
 
-      const strictResponse = await callGroqChat({
-        messages: [
-          { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
-          { role: 'user', content: strictPrompt }
-        ],
-        temperature: 0.3,
-        maxTokens: 3200
-      });
+      let strictParsed = null;
+      let strictSource = 'procedural-fallback';
+      try {
+        const strictResponse = await callGroqChat({
+          messages: [
+            { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
+            { role: 'user', content: strictPrompt }
+          ],
+          temperature: 0.3,
+          maxTokens: 3200
+        });
 
-      if (!strictResponse.parsed?.itinerary || !Array.isArray(strictResponse.parsed.itinerary) || strictResponse.parsed.itinerary.length !== daysCount) {
-        throw new Error(`Stage 1 strictPlan generated ${strictResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+        if (!strictResponse.parsed?.itinerary || !Array.isArray(strictResponse.parsed.itinerary) || strictResponse.parsed.itinerary.length !== daysCount) {
+          throw new Error(`Stage 1 strictPlan generated ${strictResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+        }
+        console.log(`[Groq AI] Stage 1/2 complete. Strict plan generated successfully (${strictResponse.parsed.itinerary.length} days).`);
+        strictParsed = strictResponse.parsed;
+        strictSource = 'groq-standard';
+      } catch (strictErr) {
+        logAIError('Groq', getGroqModel(), strictErr);
+        console.warn(`[Groq AI] Stage 1/2 strict plan failed (${strictErr.message}). Falling back for strict plan only.`);
       }
-      console.log(`[Groq AI] Stage 1/2 complete. Strict plan generated successfully (${strictResponse.parsed.itinerary.length} days).`);
 
-      const primaryValidated = validateAndOptimizeBudget({
-        plan: strictResponse.parsed,
-        tier: strictTier,
-        maxBudget: parsedMaxBudget,
-        travelerCount: count,
-        duration: daysCount,
-        currency: currCode,
-        allocation: adaptiveAllocation,
-        preferredTier: strictTier
-      });
+      let primaryValidated = null;
+      if (strictParsed) {
+        primaryValidated = validateAndOptimizeBudget({
+          plan: strictParsed,
+          tier: strictTier,
+          maxBudget: parsedMaxBudget,
+          travelerCount: count,
+          duration: daysCount,
+          currency: currCode,
+          allocation: adaptiveAllocation,
+          preferredTier: strictTier
+        });
+        if (parsedMaxBudget && primaryValidated?.max > parsedMaxBudget) {
+          console.warn(`[AI Service] Strict AI plan total (${primaryValidated.max}) exceeded maxBudget (${parsedMaxBudget}). Engaging procedural fallback for strict plan...`);
+          strictParsed = null;
+          strictSource = 'procedural-fallback';
+        }
+      }
+
+      if (!strictParsed) {
+        const strictFallback = synthesizeItinerary({
+          ...params,
+          transportPreference: effectiveTransportPreference,
+          adaptiveAllocation,
+          journeyContext: journeyResolution.journeyContext,
+          weatherSnapshot,
+          packingChecklist
+        });
+        if (parsedMaxBudget && strictFallback?.strictPlan?.estimatedCost?.max > parsedMaxBudget) {
+          return {
+            constructionFailed: true,
+            infeasible: false,
+            reason: `Unable to construct a compliant itinerary within ${currSym}${parsedMaxBudget} despite budget-constrained optimization.`,
+            maxBudget: parsedMaxBudget,
+            currency: currCode,
+            currencySymbol: currSym,
+            strictPlan: null,
+            enhancedPlan: null,
+            weatherSnapshot,
+            packingChecklist
+          };
+        }
+        strictParsed = strictFallback.strictPlan;
+        primaryValidated = strictFallback.strictPlan?.estimatedCost || primaryValidated;
+        strictSource = 'procedural-fallback';
+      }
+
       const preEnhancedAllocation = allocateSelectiveEnhancedBudget({
         primaryAllocation: adaptiveAllocation,
-        primaryTotal: primaryValidated?.max || null,
+        primaryTotal: primaryValidated?.destinationEstimatedTotal ?? primaryValidated?.max ?? null,
         travelerCount: count,
         duration: daysCount,
         currency: currCode
       });
+      if (!preEnhancedAllocation?.components || !Number.isFinite(preEnhancedAllocation.components.stay)) {
+        throw new Error('Enhanced allocation is missing required components.stay');
+      }
       ctx.enhancedAllocation = preEnhancedAllocation;
 
       // STAGE 2: Generate Selective Enhanced Plan
@@ -1250,19 +1337,42 @@ Strict Requirements:
   ]
 }`;
 
-      const enhancedResponse = await callGroqChat({
-        messages: [
-          { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
-          { role: 'user', content: enhancedPrompt }
-        ],
-        temperature: 0.3,
-        maxTokens: 3200
-      });
+      let enhancedParsed = null;
+      let enhancedSource = 'procedural-fallback';
+      try {
+        const enhancedResponse = await callGroqChat({
+          messages: [
+            { role: 'system', content: 'You are an elite travel curator. Always output strictly valid JSON.' },
+            { role: 'user', content: enhancedPrompt }
+          ],
+          temperature: 0.3,
+          maxTokens: 3200
+        });
 
-      if (!enhancedResponse.parsed?.itinerary || !Array.isArray(enhancedResponse.parsed.itinerary) || enhancedResponse.parsed.itinerary.length !== daysCount) {
-        throw new Error(`Stage 2 enhancedPlan generated ${enhancedResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+        if (!enhancedResponse.parsed?.itinerary || !Array.isArray(enhancedResponse.parsed.itinerary) || enhancedResponse.parsed.itinerary.length !== daysCount) {
+          throw new Error(`Stage 2 enhancedPlan generated ${enhancedResponse.parsed?.itinerary?.length || 0} days, expected ${daysCount}`);
+        }
+        console.log(`[Groq AI] Stage 2/2 complete. Enhanced plan generated successfully (${enhancedResponse.parsed.itinerary.length} days).`);
+        enhancedParsed = enhancedResponse.parsed;
+        enhancedSource = 'groq-standard';
+      } catch (enhErr) {
+        logAIError('Groq', getGroqModel(), enhErr);
+        console.warn(`[Groq AI] Stage 2/2 enhanced plan failed (${enhErr.message}). Preserving strict plan and engaging procedural fallback for enhanced plan only.`);
+        const enhFallback = synthesizeItinerary({
+          ...params,
+          transportPreference: effectiveTransportPreference,
+          adaptiveAllocation,
+          journeyContext: journeyResolution.journeyContext,
+          weatherSnapshot,
+          packingChecklist
+        });
+        enhancedParsed = enhFallback.enhancedPlan;
+        enhancedSource = 'procedural-fallback';
       }
-      console.log(`[Groq AI] Stage 2/2 complete. Enhanced plan generated successfully (${enhancedResponse.parsed.itinerary.length} days).`);
+
+      if (strictSource === 'procedural-fallback' && enhancedSource === 'procedural-fallback') {
+        throw new Error('Both Groq AI stages failed; falling through to full procedural fallback');
+      }
 
       // Combine stages into canonical dual-plan payload
       const combinedPlan = {
@@ -1278,31 +1388,33 @@ Strict Requirements:
         maxBudget: parsedMaxBudget,
         strictPlan: {
           planType: 'strict',
+          generationSource: strictSource,
           destination: geo.normalized,
           duration: daysCount,
           budget: strictTier,
           travelers,
           travelerCount: count,
           interests: ctx.interests,
-          summary: strictResponse.parsed.summary || `A curated ${strictTier} exploration of ${geo.normalized}.`,
-          accommodationAreas: Array.isArray(strictResponse.parsed.accommodationAreas) ? strictResponse.parsed.accommodationAreas : null,
-          itinerary: strictResponse.parsed.itinerary
+          summary: strictParsed.summary || `A curated ${strictTier} exploration of ${geo.normalized}.`,
+          accommodationAreas: Array.isArray(strictParsed.accommodationAreas) ? strictParsed.accommodationAreas : null,
+          itinerary: strictParsed.itinerary
         },
         enhancedPlan: {
           planType: 'enhanced',
+          generationSource: enhancedSource,
           destination: geo.normalized,
           duration: daysCount,
           budget: enhancedTier,
           travelers,
           travelerCount: count,
           interests: ctx.interests,
-          summary: enhancedResponse.parsed.summary || `An upgraded ${enhancedTier} experience of ${geo.normalized}.`,
-          accommodationAreas: Array.isArray(enhancedResponse.parsed.accommodationAreas) ? enhancedResponse.parsed.accommodationAreas : null,
-          itinerary: enhancedResponse.parsed.itinerary
+          summary: enhancedParsed.summary || `An upgraded ${enhancedTier} experience of ${geo.normalized}.`,
+          accommodationAreas: Array.isArray(enhancedParsed.accommodationAreas) ? enhancedParsed.accommodationAreas : null,
+          itinerary: enhancedParsed.itinerary
         },
         upgradeDetails: {
-          perks: Array.isArray(enhancedResponse.parsed.upgradePerks) && enhancedResponse.parsed.upgradePerks.length > 0
-            ? enhancedResponse.parsed.upgradePerks
+          perks: Array.isArray(enhancedParsed.upgradePerks) && enhancedParsed.upgradePerks.length > 0
+            ? enhancedParsed.upgradePerks
             : [
                 'Dedicated private AC cab transfers for all daily excursions',
                 'Upgraded boutique resort / heritage room stay',
@@ -1314,36 +1426,14 @@ Strict Requirements:
 
       const parsedPlan = parseAndValidateAIResponse(combinedPlan, ctx);
       if (parsedPlan) {
-        if (parsedMaxBudget && parsedPlan.strictPlan?.estimatedCost?.max > parsedMaxBudget) {
-          console.warn(`[AI Service] Strict plan total (${parsedPlan.strictPlan.estimatedCost.max}) exceeded maxBudget (${parsedMaxBudget}). Engaging budget-constrained procedural fallback...`);
-          const fbPlan = synthesizeItinerary({
-            ...params,
-            transportPreference: effectiveTransportPreference,
-            adaptiveAllocation,
-            journeyContext: journeyResolution.journeyContext,
-            weatherSnapshot,
-            packingChecklist
-          });
-          fbPlan.transportEstimate = journeyResolution.transportEstimate;
-          if (fbPlan?.strictPlan?.estimatedCost?.max <= parsedMaxBudget) {
-            return fbPlan;
-          }
-          return {
-            constructionFailed: true,
-            infeasible: false,
-            reason: `Unable to construct a compliant itinerary within ${currSym}${parsedMaxBudget} despite budget-constrained optimization.`,
-            maxBudget: parsedMaxBudget,
-            currency: currCode,
-            currencySymbol: currSym,
-            strictPlan: null,
-            enhancedPlan: null,
-            weatherSnapshot,
-            packingChecklist
-          };
-        }
+        parsedPlan.strictPlan.generationSource = strictSource;
+        parsedPlan.enhancedPlan.generationSource = enhancedSource;
+        parsedPlan.generationSource = (strictSource === 'groq-standard' && enhancedSource === 'groq-standard')
+          ? 'groq-standard'
+          : 'groq-partial-fallback';
         parsedPlan.transportEstimate = journeyResolution.transportEstimate;
-        console.log(`[AI Service] Successfully synthesized ${daysCount}-day itinerary for ${geo.normalized} via Groq.`);
-        console.log(`[AI Service] Final generation source: groq-standard`);
+        console.log(`[AI Service] Successfully synthesized ${daysCount}-day itinerary for ${geo.normalized} (strict=${strictSource}, enhanced=${enhancedSource}).`);
+        console.log(`[AI Service] Final generation source: ${parsedPlan.generationSource}`);
         return parsedPlan;
       }
     } catch (err) {
