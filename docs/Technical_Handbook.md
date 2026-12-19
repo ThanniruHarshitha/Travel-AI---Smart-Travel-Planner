@@ -1,7 +1,7 @@
 # TravelAI — AI-Powered Smart Travel Planner
 
 **System Architecture, Algorithms, Implementation, Validation and Research Methodology**  
-**Version:** v2.1 · **Branch:** `feature/integrated-travel-planning` · **Frozen Commit:** `2f791209f0381b39a6c62f8045146bcea6f5aafa` · **Tag:** `v2.1-stage8.12-freeze`
+**Version:** v2.1.2 · **Branch:** `main` · **Release Tag:** `v2.1.2` (correcting financial lifecycle consistency over `v2.1.1`)
 
 ---
 
@@ -130,7 +130,7 @@ Every external dependency is wrapped in bounded timeouts and deterministic fallb
 
 ### M04 — Deterministic Budget and Currency Engine
 - **Purpose & Problem:** Acts as the sole financial authority across generation, refinement, editing, transport switching, and persistence.
-- **Implementation (`budgetService.js`, `tripController.js`, `budgetFormatters.js`, `BudgetSummaryPanel.jsx`):** Enforces pre-generation floor feasibility (`MIN_FLOOR_RATES`), 4-tier mixed allocation (`TIER_RATES`), strict currency parsing (`parseAndValidateCost`, flagging `currency_mismatch`, `mixed_currency`, `unsupported_currency`, `negative_cost`), ordinary meal/transit double-counting exclusion (`isOrdinaryFoodOrTransport`), and server-side tamper rejection (`buildAllocationFromEffectiveChoices` ignores client-supplied component totals).
+- **Implementation (`budgetService.js`, `tripController.js`, `budgetFormatters.js`, `BudgetSummaryPanel.jsx`):** Enforces pre-generation floor feasibility (`MIN_FLOOR_RATES`), 4-tier mixed allocation (`TIER_RATES`), strict currency parsing (`parseAndValidateCost`, flagging `currency_mismatch`, `mixed_currency`, `unsupported_currency`, `negative_cost`), ordinary meal/transit double-counting exclusion (`isOrdinaryFoodOrTransport`), and server-side tamper rejection (`buildAllocationFromEffectiveChoices` ignores client-supplied component totals and misc ratios, applying `Math.min` for `strict` plans and `Math.max` for `enhanced` plans, defaulting legacy omitted `planType` records safely to `strict`).
 
 ![Figure 12: Budget Module Data Flow](diagrams/rendered/07_budget_module_dfd.svg)
 

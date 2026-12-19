@@ -1627,7 +1627,7 @@ const SERVICE_LABEL_TO_TIER = {
   'private ac chauffeur vehicle': 'luxury'
 };
 
-function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR', _existingComponents = null, _travelerCount = 1, _duration = 3) {
+function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR', _existingComponents = null, _travelerCount = 1, _duration = 3, options = {}) {
   if (!effectiveChoices || typeof effectiveChoices !== 'object') return null;
   const currCode = currency === 'USD' ? 'USD' : 'INR';
   const stayTier = SERVICE_LABEL_TO_TIER[String(effectiveChoices.stay || '').toLowerCase()] || null;
@@ -1638,12 +1638,19 @@ function buildAllocationFromEffectiveChoices(effectiveChoices, currency = 'INR',
   const sRates = getTierRatesForComponent(currCode, stayTier);
   const fRates = getTierRatesForComponent(currCode, foodTier);
   const tRates = getTierRatesForComponent(currCode, transportTier);
-  const miscBufferRatio = Math.max(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
+  const rawPlanType = typeof options === 'string' ? options : options?.planType;
+  const normalizedPlanType = rawPlanType === 'enhanced' ? 'enhanced' : 'strict';
+  // Strict mixed-tier allocations use min component buffer ratio (matching allocateAdaptiveBudget);
+  // enhanced allocations use max component buffer ratio (matching allocateSelectiveEnhancedBudget).
+  const miscBufferRatio = normalizedPlanType === 'enhanced'
+    ? Math.max(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio)
+    : Math.min(sRates.miscBufferRatio, fRates.miscBufferRatio, tRates.miscBufferRatio);
 
   // Always derive authoritative rates strictly from server-side canonical tier tables;
-  // never trust client-supplied component amounts even within global min/max bounds.
+  // never trust client-supplied component amounts or client-supplied misc ratios.
   return {
     feasible: true,
+    planType: normalizedPlanType,
     stayTier,
     foodTier,
     transportTier,

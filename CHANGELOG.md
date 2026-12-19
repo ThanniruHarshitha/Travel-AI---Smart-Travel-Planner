@@ -2,6 +2,16 @@
 
 All notable changes to **TravelAI — AI-Powered Smart Travel Planner** are documented in this file.
 
+## [v2.1.2] — Proposed (fix/research-financial-lifecycle)
+
+### Fixed
+- **Mixed-Tier Miscellaneous Buffer Lifecycle Consistency (`budgetService.js`, `tripController.js`, `adaptiveReplanService.js`):** Added `options.planType` (`'strict'` vs `'enhanced'`) to `buildAllocationFromEffectiveChoices()` and passed authoritative `planType` from `tripController.js` (`saveTrip`, `updateTrip`, `recalculateBudget`) and `adaptiveReplanService.js` (`generateAdaptiveProposal`, `approveAdaptiveProposal`). Strict mixed-tier reconstructions now retain the `Math.min` component buffer policy (matching `allocateAdaptiveBudget()`), while enhanced reconstructions retain `Math.max` (matching `allocateSelectiveEnhancedBudget()`), preventing unchanged near-ceiling strict plans from shifting from `within_budget` to `exceeds_budget_ceiling` on recalculation, save/retrieval, or refinement.
+
+### Added
+- **Financial Lifecycle Regression Suite (`backend/test/financialLifecycle.test.js`):** Added 11 test cases (`FL01–FL16`) covering near-ceiling INR 19,500 mixed-tier lifecycle consistency, strict vs enhanced buffer policies, INR/USD, exact budget boundaries, save/retrieval, procedural refinement, legacy reconstruction, group minor-unit reconciliation, and client metadata tamper rejection.
+
+---
+
 ## [v2.1.1] — 2026-12-18
 
 ### Fixed

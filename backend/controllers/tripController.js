@@ -359,7 +359,7 @@ const saveTrip = async (req, res) => {
     }
 
     const preservedSaveAlloc = existingEffectiveChoices
-      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, parsedTravelerCount, parsedDuration)
+      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, parsedTravelerCount, parsedDuration, { planType: effectivePlanType || 'strict' })
       : null;
     const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : saveJourneyResolution.availableDestinationBudget;
     const allocation = preservedSaveAlloc || (effectiveMaxForCalc
@@ -638,7 +638,7 @@ const updateTrip = async (req, res) => {
       }
 
       const preservedUpdateAlloc = existingEffectiveChoices
-        ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, trip.travelerCount || 1, trip.duration || 3)
+        ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, effectiveCurrency, existingComponents, trip.travelerCount || 1, trip.duration || 3, { planType: trip.planType || 'strict' })
         : null;
       const effectiveMaxForCalc = trip.planType === 'enhanced' ? null : updateJourneyResolution.availableDestinationBudget;
       const allocation = preservedUpdateAlloc || (effectiveMaxForCalc
@@ -951,7 +951,7 @@ const recalculateBudget = async (req, res) => {
     }
 
     const preservedAllocation = existingEffectiveChoices
-      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, rawCurrency, existingComponents, parsedTravelerCount, parsedDuration)
+      ? buildAllocationFromEffectiveChoices(existingEffectiveChoices, rawCurrency, existingComponents, parsedTravelerCount, parsedDuration, { planType: effectivePlanType || 'strict' })
       : null;
 
     const effectiveMaxForCalc = effectivePlanType === 'enhanced' ? null : recalcJourneyResolution.availableDestinationBudget;

@@ -495,7 +495,8 @@ async function approveAdaptiveProposal({ trip, proposalId, userId }) {
         currCode,
         trip.estimatedCost.components,
         trip.travelerCount || 1,
-        trip.duration || revDays.length
+        trip.duration || revDays.length,
+        { planType: trip.planType || 'strict' }
       )
     : null;
 
